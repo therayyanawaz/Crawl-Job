@@ -1,0 +1,126 @@
+/**
+ * src/providers/greenhouse.ts
+ *
+ * Greenhouse jobs provider — fetches from boards-api.greenhouse.io.
+ * Ported from career-ops/providers/greenhouse.mjs.
+ *
+ * Features:
+ *   - SSRF protection: redirect: 'error', host whitelist validation
+ *   - Auto-detection from careers_url board name extraction
+ *   - ISODate → epoch ms normalization
+ */
+
+import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js';
+
+// Greenhouse runs API hosting in two regions:
+//   US — boards-api.greenhouse.io       (default, e.g. boards.greenhouse.io)
+//   EU — boards-api.eu.greenhouse.io    (e.g. boards.eu.greenhouse.io)
+// No other regional variants (.ca, .au, .in, etc.) exist — verified via
+// DNS resolution against all plausible subdomains in June 2026.
+const ALLOWED_GREENHOUSE_HOSTS = new Set([
+    'boards-api.greenhouse.io',
+    'boards-api.eu.greenhouse.io',
+    'greenhouse.io',
+]);
+
+function assertGreenhouseUrl(url: string): void {
+    const parsed = new URL(url);
+    if (!ALLOWED_GREENHOUSE_HOSTS.has(parsed.hostname)) {
+        throw new Error(
+            `SSRF guard: greenhouse URL host "${parsed.hostname}" not in allowed set`
+        );
+    }
+    if (parsed.protocol !== 'https:') {
+        throw new Error('SSRF guard: greenhouse URL must use HTTPS');
+    }
+}
+
+function parseIsoDateOrMs(raw: string | number | undefined | null): number | undefined {
+    if (raw == null) return undefined;
+    if (typeof raw === 'number') return raw;
+    const ms = Date.parse(raw);
+    return isNaN(ms) ? undefined : ms;
+}
+
+async function fetchGreenhouseJobs(
+    apiUrl: string,
+    company: string,
+    ctx: ProviderContext
+): Promise<Job[]> {
+    assertGreenhouseUrl(apiUrl);
+
+    const data = await ctx.fetchJson(apiUrl, {
+        redirect: 'error', // SSRF: never follow redirects
+    } as any);
+
+    const jobs: Job[] = [];
+    const rawJobs: any[] = data.jobs ?? [];
+
+    for (const j of rawJobs) {
+        const title: string | undefined = j.title;
+        const absoluteUrl: string | undefined = j.absolute_url;
+        if (!title || !absoluteUrl) continue;
+
+        jobs.push({
+            title,
+            url: absoluteUrl,
+            company: j.metadata?.company ?? company,
+            location: j.metadata?.location ?? j.offices?.map((o: any) => o.name).join(', ') ?? '',
+            postedAt: parseIsoDateOrMs(j.updated_at),
+            source: 'greenhouse',
+        });
+    }
+
+    return jobs;
+}
+
+const GREENHOUSE_API_RE = /^https:\/\/(?:job-)?boards(?:\.eu)?\.greenhouse\.io\/([^/?#]+)/;
+
+const provider: Provider = {
+    id: 'greenhouse',
+
+    detect(entry: ProviderEntry): ProviderEntry | null {
+        const careersUrl = entry.careers_url;
+        if (!careersUrl) return null;
+
+        // If an explicit api URL is set, use it
+        if (entry.api) {
+            try {
+                assertGreenhouseUrl(entry.api as string);
+                return { ...entry };
+            } catch {
+                return null;
+            }
+        }
+
+        // Auto-detect from careers_url
+        const match = careersUrl.match(GREENHOUSE_API_RE);
+        if (!match) return null;
+
+        const boardName = match[1];
+        const isEu = careersUrl.includes('.eu.');
+        const base = isEu
+            ? 'https://boards-api.eu.greenhouse.io'
+            : 'https://boards-api.greenhouse.io';
+
+        return {
+            ...entry,
+            api: `${base}/v1/boards/${boardName}/jobs?content=true`,
+        };
+    },
+
+    async fetch(entry: ProviderEntry, ctx: ProviderContext): Promise<Job[]> {
+        const apiUrl = entry.api as string;
+        const company = (entry.name as string) || 'Unknown Company';
+
+        if (!apiUrl) {
+            const detected = this.detect!(entry);
+            if (!detected?.api) return [];
+            return fetchGreenhouseJobs(detected.api as string, company, ctx);
+        }
+
+        return fetchGreenhouseJobs(apiUrl, company, ctx);
+    },
+};
+
+export default provider;

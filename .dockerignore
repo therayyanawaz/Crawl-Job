@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.git/
+
+# Build output
+dist/
+
+# Runtime
+storage/
+log.txt
+*.log
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# TypeScript
+*.tsbuildinfo

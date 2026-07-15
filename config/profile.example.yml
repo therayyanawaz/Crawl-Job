@@ -1,0 +1,34 @@
+# ───────────────────────────────────────────────────────────────────────
+# Crawl-Job — Profile Configuration
+# Ported from career-ops/config/profile.example.yml
+#
+# Copy to config/profile.yml and customize.
+# Used for content-based filtering in the provider pipeline.
+# ───────────────────────────────────────────────────────────────────────
+
+candidate:
+  name: ""
+  email: ""
+  phone: ""
+  location: ""
+  linkedin: ""
+  portfolio: ""
+  github: ""
+
+target_roles:
+  - "Software Developer"
+  - "Software Engineer"
+  - "Data Analyst"
+  - "Intern"
+
+compensation:
+  target_range:
+    min: 300000      # Minimum annual CTC in INR
+    max: 1500000     # Maximum annual CTC in INR
+  currency: INR
+  walk_away: 200000  # Minimum acceptable
+
+location:
+  current_city: ""
+  timezone: "IST"
+  visa_required: false

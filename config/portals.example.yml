@@ -1,0 +1,122 @@
+# ───────────────────────────────────────────────────────────────────────
+# Crawl-Job — Portal Configuration
+# Ported from career-ops/templates/portals.example.yml
+#
+# This file configures which job boards and ATS platforms to scan.
+# Copy to config/portals.yml and customize.
+#
+# Provider system loads dynamically from src/providers/*.ts
+# Supported provider IDs: greenhouse, lever, ashby, workday,
+#   smartrecruiters, workable, recruitee, ibm,
+#   remoteok, remotive, workingnomads, local-parser
+# ───────────────────────────────────────────────────────────────────────
+
+# ─── Global Scan Settings ──────────────────────────────────────────────
+scan_history:
+  recheck_after_days: 7  # How often to re-scan previously discovered URLs
+
+# ─── Filters ──────────────────────────────────────────────────────────
+filters:
+  # Location filter — optional
+  # location_filter:
+  #   always_allow:
+  #     - Remote
+  #     - India
+  #   allow:
+  #     - Bengaluru
+  #     - Mumbai
+  #     - Delhi
+  #   block:
+  #     - Antarctica
+
+  # Salary filter — optional
+  # salary_filter:
+  #   min: 300000      # Minimum annual CTC in INR
+  #   max: 5000000     # Maximum annual CTC in INR
+  #   currency: INR
+
+  # Content filter — optional
+  # content_filter:
+  #   positive:
+  #     - software engineer
+  #     - data scientist
+  #     - full stack
+  #   negative:
+  #     - senior director
+  #     - vp of
+
+  # Title filter — mandatory
+  title_filter:
+    positive:
+      - software engineer
+      - developer
+      - data
+      - intern
+    negative:
+      - senior
+      - lead
+      - manager
+      - principal
+      - staff
+      - head of
+
+# ─── Tracked Companies ────────────────────────────────────────────────
+# Each entry requires a careers_url. Prefer branded pages over ATS URLs.
+# Provider auto-detection works for: greenhouse, lever, ashby, workday,
+# smartrecruiters, workable, recruitee
+# To force a specific provider: set provider: greenhouse
+tracked_companies:
+  # ── Greenhouse ──
+  - name: "ExampleCorp"
+    careers_url: "https://boards.greenhouse.io/examplecorp"
+
+  # ── Lever ──
+  # - name: "StartupCo"
+  #   careers_url: "https://jobs.lever.co/startupco"
+
+  # ── Ashby ──
+  # - name: "TechCo"
+  #   careers_url: "https://jobs.ashbyhq.com/techco"
+
+  # ── Workday ──
+  # - name: "Enterprise Inc"
+  #   careers_url: "https://enterprise.wd5.myworkdayjobs.com/careers"
+
+  # ── SmartRecruiters ──
+  # - name: "HireMe"
+  #   careers_url: "https://jobs.smartrecruiters.com/HireMe"
+
+  # ── Workable ──
+  # - name: "RemoteFirst"
+  #   careers_url: "https://apply.workable.com/remotefirst/"
+
+  # ── Recruitee ──
+  # - name: "GrowthCo"
+  #   careers_url: "https://growthco.recruitee.com"
+
+  # ── IBM ──
+  # - name: "IBM"
+  #   provider: ibm
+  #   ibm:
+  #     country: IN
+  #     categories:
+  #       - Software Development
+  #       - Data & Analytics
+
+  # ── Feed Providers (no careers_url needed) ──
+  # - name: "RemoteOK"
+  #   provider: remoteok
+  # - name: "Remotive"
+  #   provider: remotive
+  # - name: "Working Nomads"
+  #   provider: workingnomads
+
+# ─── Search Queries ─────────────────────────────────────────────────────
+# Used by external search providers (Google SERP, etc.)
+search_queries:
+  - keywords: "software developer fresher"
+    location: "India"
+    max_results: 50
+  - keywords: "software engineer intern"
+    location: "India"
+    max_results: 50

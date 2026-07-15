@@ -1,0 +1,38 @@
+# ───────────────────────────────────────────────────────────────────────
+# Crawl-Job — Pipeline States
+# Ported from career-ops/templates/states.yml
+#
+# Canonical states for the job pipeline lifecycle.
+# These apply to the liveness_status column in the jobs table.
+# ───────────────────────────────────────────────────────────────────────
+
+states:
+  - id: live
+    label: "Live"
+    aliases: ["active", "open", "available"]
+    description: "Job posting is confirmed active and accepting applications"
+    category: active
+
+  - id: expired
+    label: "Expired"
+    aliases: ["closed", "filled", "dead", "removed", "gone"]
+    description: "Job posting is confirmed expired or removed by employer"
+    category: inactive
+
+  - id: bot_challenge
+    label: "Bot Challenge"
+    aliases: ["blocked", "captcha", "cloudflare", "rate_limited"]
+    description: "Anti-bot challenge detected — liveness could not be determined"
+    category: uncertain
+
+  - id: uncertain
+    label: "Uncertain"
+    aliases: ["unknown", "pending", "maybe"]
+    description: "Liveness could not be determined from available signals"
+    category: uncertain
+
+  - id: never_checked
+    label: "Never Checked"
+    aliases: ["unverified", "new"]
+    description: "Job has not been verified since it was scraped"
+    category: unverified
