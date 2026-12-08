@@ -70,9 +70,38 @@ function resolveDays(label: string, envName: string, fallback: number): number {
     }
 }
 
+/**
+ * Reject flags this CLI does not understand. Silently ignoring `--dayz 30`
+ * would run with the environment default instead of the value the operator
+ * intended, which is how destructive windows get missed.
+ */
+const KNOWN_FLAGS = new Set(['--dry-run', '--preview', '--fix', '--json', '--days']);
+
+function validateFlags(argv: string[]): void {
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--days') {
+            const value = argv[i + 1];
+            if (value === undefined || value.startsWith('--')) {
+                console.error('[Maintenance] ✗ --days needs a whole number of days');
+                process.exit(2);
+            }
+            i++;
+            continue;
+        }
+        if (!KNOWN_FLAGS.has(arg)) {
+            console.error(`[Maintenance] ✗ Unknown flag: ${arg}`);
+            console.error(`[Maintenance] Known flags: ${[...KNOWN_FLAGS].join(' ')}`);
+            process.exit(2);
+        }
+    }
+}
+
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
+    validateFlags(args.slice(1));
+
     switch (command) {
         // ── archive ─────────────────────────────────────────────────────────
         case '--archive':
@@ -196,10 +225,19 @@ async function main(): Promise<void> {
             if (!dryRun) await uploadAllPendingArchives();
             else log.info('   [dry-run] Skipping upload.');
 
-            // 3. Clean up expired archives
+            // 3. Clean up expired archives — only when phase 1 actually
+            //    completed. Deleting local archives after a failed archive run
+            //    would destroy the only copy of the hot data.
             log.info('── Phase 3: Cleanup expired local archives');
-            const cleanupResult = await cleanupArchives(deleteDays, dryRun);
-            if (cleanupResult.errors > 0) process.exitCode = 1;
+            let deletedArchives = 0;
+            if (!dryRun && (archiveResult.errors ?? 0) > 0) {
+                log.error('[Maintenance] ✗ Skipping cleanup: archive phase did not complete.');
+                process.exitCode = 1;
+            } else {
+                const cleanupResult = await cleanupArchives(deleteDays, dryRun);
+                deletedArchives = cleanupResult.deletedArchives;
+                if (cleanupResult.errors > 0) process.exitCode = 1;
+            }
 
             // 4. Final status report
             log.info('── Final storage status:');
@@ -208,7 +246,7 @@ async function main(): Promise<void> {
             log.info(
                 `[Maintenance] Complete. ` +
                 `Archived ${archiveResult.archivedFiles} shards (${archiveResult.totalRecords} records). ` +
-                `Deleted ${cleanupResult.deletedArchives} old archives.`
+                `Deleted ${deletedArchives} old archives.`
             );
             break;
         }

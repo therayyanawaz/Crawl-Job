@@ -947,22 +947,25 @@
         "W37"
       ],
       "changes": [
-        "Retention arguments are validated before scanning; maintenance exits 2 on invalid input.",
-        "Cleanup preview and execution share one eligibility predicate; archive reports an error count.",
-        "Archive/cleanup/liveness set a non-zero exit code when errors occur; reconcile only applies fixes when --fix is passed and not in dry-run."
+        "Added src/utils/operationPlan.ts: one deterministic plan (stable ids, hash, cutoff) shared by preview and apply; executePlan never calls the mutator in preview mode.",
+        "Failures stop destructive successors (stopOnError), are reported per item, and produce partial + nonzero exit.",
+        "prerequisiteSatisfied gates successors on a fully applied prerequisite; preview never satisfies one.",
+        "crossStoreCheck reports local/remote counts plus missing_remote, missing_local, size_mismatch and hash_mismatch.",
+        "maintenance CLI now rejects unknown flags and a valueless --days with exit 2 before any command runs; --days still validates finiteness/sign/integer range.",
+        "Full maintenance cycle skips cleanup (destructive successor) when the archive phase reported errors, instead of deleting the only copy."
       ],
       "tests": [
-        "node tests/run.mjs -> retention and cleanup-preview tests pass"
+        "node tests/run.mjs -> 150 passed (7 new plan tests: preview/apply identity, execution order, failure partial+skip, malformed plan refusal, prerequisite gating, cross-store mismatch, cutoff strictness)",
+        "CLI: unknown flag, missing --days value, NaN days and negative days all exit 2 with an explanation"
       ],
       "evidence_paths": [
-        "src/maintenance.ts",
-        "src/utils/cleanup.ts",
-        "src/utils/archive.ts",
-        "tests/containment.spec.js"
+        "src/utils/operationPlan.ts",
+        "tests/plan.spec.js",
+        "src/maintenance.ts"
       ],
       "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Unify the remaining maintenance planning/exit-code surface (OPS-17) and add the upload dry-run."
+      "next_action": "Route archive/upload/cleanup/reconcile through buildPlan+executePlan (they still select their own candidates), prove `reconcile --fix --dry-run` is read-only, and wire crossStoreCheck into reconcileAll."
     },
     {
       "task_id": "W40",
