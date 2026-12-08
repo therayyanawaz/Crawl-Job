@@ -138,6 +138,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Fixed the unreachable 503 branch (was reported as a permanent server failure;,  now uncertain, or bot_challenge when the body contains a challenge).,- Added `livenessUpdateStatement` and wired the non-expiry path through it, so a,  posting seen live again is reopened instead of staying closed.,- Asserted that transient verdicts never write `closed_at`/`closure_reason`.,- Still open: HEAD404+GET200 confirmation flow, identity/apply-route comparison,,  retry scheduling and report freshness.
 
+
+## 2026-12-08 — W39: Unify maintenance planning, preview, execution and exit status
+
+- Added a shared plan/execute module with an explicit preview mode distinction,,  per-item outcomes, failure gating and cross-store comparison.,- Maintenance now refuses unknown flags and a valueless `--days` with exit 2,,  and the full cycle will not delete archives after a failed archive phase.,- Archive/cleanup still build their own candidate lists; moving them onto,  `buildPlan` is the next step before W39 can be verified.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
