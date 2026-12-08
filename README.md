@@ -281,13 +281,14 @@ When alerts are enabled, notifications are sent using cooldown control via `ALER
 - `scripts/setup-server.sh` - full-machine bootstrap helper
 - `deploy/setup.sh` - one-time service setup helper
 - `deploy/deploy.sh` - update/rebuild/restart flow
-- `deploy/job-crawler.service` - systemd unit template
+- `deploy/crawl-job.service` - systemd unit template (the only unit; it runs `node dist/main.js` as `crawl-job`)
 - `deploy/env.production` - environment template
 
 > Before running deployment scripts, review usernames, paths, service names, and environment values.
 
 ## 🛠️ Troubleshooting
 
+- Install looks broken -> `npm run preflight` (Node version, dependencies, built commands; no network/DB)
 - DB check fails -> verify `DATABASE_URL` / PG vars, then run `npm run db:migrate:check`
 - Very low job count -> verify `SERPER_API_KEY`, inspect `storage/health-report.json`
 - Frequent 403/429 -> reduce concurrency, increase delays, use better proxies

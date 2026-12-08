@@ -28,9 +28,9 @@ WorkingDirectory=/opt/crawl-job
 EnvironmentFile=/etc/crawl-job/env
 
 # nvm writes node/npm into ~/.nvm/versions/node/... which is NOT on the system
-# PATH. We set PATH explicitly to the exact Node 20 binary directory.
-# Update the version number here when you upgrade Node.
-Environment="PATH=/home/crawl-job/.nvm/versions/node/v20.19.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# PATH. We set PATH explicitly to the exact Node binary directory.
+# This must match .nvmrc and package.json "engines" (>=22.13.0).
+Environment="PATH=/home/crawl-job/.nvm/versions/node/v22.23.1/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Tell Node.js the max heap size. 1536 MB = 1.5 GB, leaving ~0.5–2 GB for the
 # OS and Chromium page rendering on a 2–4 GB server. Adjust to your RAM.
@@ -44,11 +44,13 @@ Environment="PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0"
 # ExecStart runs the compiled JavaScript (not ts-node) in production.
 # "npm run start:prod" calls "node dist/main.js" (faster, less RAM than ts-node).
 # We use the absolute path to node via the nvm shim for reliability.
-ExecStart=/home/crawl-job/.nvm/versions/node/v20.19.0/bin/node dist/main.js
+ExecStart=/home/crawl-job/.nvm/versions/node/v22.23.1/bin/node dist/main.js
 
-# ExecStartPre: compile TypeScript before every start.
-# If tsc fails (type errors), the service DOES NOT start — safe gate.
-ExecStartPre=/home/crawl-job/.nvm/versions/node/v20.19.0/bin/npx tsc --noEmit
+# ExecStartPre: verify the installed artifact before every start (Node version,
+# every declared dependency resolves, every command module exists). This is a
+# read-only check — it does not compile and does not contact the network or the
+# database, so a host without a compiler can still restart the service.
+ExecStartPre=/home/crawl-job/.nvm/versions/node/v22.23.1/bin/node dist/utils/preflight.js
 
 # Graceful shutdown: send SIGTERM and wait up to 120 seconds before SIGKILL.
 # 120 s gives the crawler time to flush metrics, dedupStore and close browsers.

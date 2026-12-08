@@ -27,7 +27,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
 import type { ArchiveManifest } from './archive.js';
+import { validateRetentionDays } from './retention.js';
 import 'dotenv/config';
+
+export { InvalidRetentionError, validateRetentionDays } from './retention.js';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
@@ -39,6 +42,8 @@ const ARCHIVES_ROOT = path.join(STORAGE_DIR, 'archives');
 export interface CleanupCandidate {
     archivePath: string;
     manifestPath: string;
+    /** Retention decision is made on the exact cutoff instant, not a rounded age. */
+    modifiedAtMs: number;
     ageInDays: number;
     sizeBytes: number;
     totalRecords: number;
@@ -105,6 +110,8 @@ export async function cleanupArchives(
     retentionDays: number = Number(process.env.DELETE_AFTER_DAYS ?? 90),
     dryRun = false
 ): Promise<CleanupResult> {
+    // Fail closed before touching the filesystem.
+    retentionDays = validateRetentionDays(retentionDays, 'cleanup retention days');
     const cloudGuard = process.env.CLOUD_UPLOAD_ENABLED === 'true';
     const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
 
@@ -145,6 +152,7 @@ export async function cleanupArchives(
         candidates.push({
             archivePath,
             manifestPath,
+            modifiedAtMs: stat.mtimeMs,
             ageInDays: Math.round(ageInDays * 10) / 10,
             sizeBytes: stat.size,
             totalRecords,
@@ -154,6 +162,17 @@ export async function cleanupArchives(
 
     // Sort oldest first
     candidates.sort((a, b) => b.ageInDays - a.ageInDays);
+
+    /**
+     * The single retention predicate. Preview and execution both consume
+     * exactly this list, so a dry run can never select a different set than a
+     * real run performed at the same instant.
+     */
+    const isPastRetention = (c: CleanupCandidate): boolean => c.modifiedAtMs < cutoffMs;
+    const isCloudEligible = (c: CleanupCandidate): boolean => !cloudGuard || Boolean(c.uploadedAt);
+    const eligible: CleanupCandidate[] = candidates.filter(
+        (c) => isPastRetention(c) && isCloudEligible(c)
+    );
 
     const result: CleanupResult = {
         deletedArchives: 0,
@@ -177,10 +196,10 @@ export async function cleanupArchives(
 
         let action: string;
 
-        if (c.ageInDays < retentionDays) {
+        if (!isPastRetention(c)) {
             action = 'KEEP (too new)';
             result.skippedByAge++;
-        } else if (cloudGuard && !c.uploadedAt) {
+        } else if (!isCloudEligible(c)) {
             action = 'SKIP (not uploaded)';
             result.skippedByUpload++;
         } else {
@@ -193,9 +212,6 @@ export async function cleanupArchives(
     console.log('└────────────────────────────────────────────────┴───────────┴──────────┴────────────┴─────────────┘\n');
 
     if (dryRun) {
-        const eligible = candidates.filter(
-            (c) => c.ageInDays >= retentionDays && (!cloudGuard || c.uploadedAt)
-        );
         const freedBytes = eligible.reduce((s, c) => s + c.sizeBytes, 0);
         log.info(
             `[Cleanup] DRY-RUN complete. Would delete ${eligible.length} archive(s) ` +
@@ -204,11 +220,8 @@ export async function cleanupArchives(
         return result;
     }
 
-    // Perform deletions
-    for (const c of candidates) {
-        if (c.ageInDays < retentionDays) continue;
-        if (cloudGuard && !c.uploadedAt) continue;
-
+    // Perform deletions — only ever the exact list that was previewed above.
+    for (const c of eligible) {
         try {
             // Delete the .tar.gz
             fs.unlinkSync(c.archivePath);

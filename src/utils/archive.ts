@@ -50,6 +50,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { log } from 'crawlee';
+import { validateRetentionDays } from './retention.js';
 
 const execFileAsync = promisify(execFile);
 import 'dotenv/config';
@@ -85,6 +86,8 @@ export interface ArchiveResult {
     archivesCreated: string[];
     totalRecords: number;
     savedBytes: number;
+    /** Number of files that could not be archived (permission, corruption, …). */
+    errors: number;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -147,12 +150,14 @@ export async function archiveOldDatasets(
     daysOld: number = Number(process.env.ARCHIVE_AFTER_DAYS ?? 7),
     dryRun = false
 ): Promise<ArchiveResult> {
+    // Fail closed: an invalid window must never be coerced into a destructive one.
+    daysOld = validateRetentionDays(daysOld, 'archive window (days)');
 
     log.info(`[Archive] Scanning ${DATASET_DIR} for shards older than ${daysOld} day(s)…`);
 
     if (!fs.existsSync(DATASET_DIR)) {
         log.warning('[Archive] Dataset directory does not exist — nothing to archive.');
-        return { archivedFiles: 0, skippedFiles: 0, archivesCreated: [], totalRecords: 0, savedBytes: 0 };
+        return { archivedFiles: 0, skippedFiles: 0, archivesCreated: [], totalRecords: 0, savedBytes: 0, errors: 0 };
     }
 
     // Collect all .json shard files
@@ -169,7 +174,7 @@ export async function archiveOldDatasets(
 
     if (eligible.length === 0) {
         log.info('[Archive] No shards eligible for archival. Done.');
-        return { archivedFiles: 0, skippedFiles: skipped, archivesCreated: [], totalRecords: 0, savedBytes: 0 };
+        return { archivedFiles: 0, skippedFiles: skipped, archivesCreated: [], totalRecords: 0, savedBytes: 0, errors: 0 };
     }
 
     // Group eligible shards by their mtime calendar day
@@ -190,6 +195,7 @@ export async function archiveOldDatasets(
         archivesCreated: [],
         totalRecords: 0,
         savedBytes: 0,
+        errors: 0,
     };
 
     for (const dayKey of sortedDays) {
@@ -248,6 +254,7 @@ export async function archiveOldDatasets(
             );
         } catch (err: any) {
             log.error(`[Archive] tar.create failed for ${archivePath}: ${err.message}`);
+            result.errors++;
             continue; // Skip this day — original files remain untouched
         }
 
@@ -280,6 +287,7 @@ export async function archiveOldDatasets(
                 fs.unlinkSync(fp);
             } catch (err: any) {
                 log.warning(`[Archive] Could not delete ${fp}: ${err.message}`);
+                result.errors++;
             }
         }
 

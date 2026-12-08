@@ -28,6 +28,7 @@ import * as http from 'http';
 import * as childProc from 'child_process';
 import { log } from 'crawlee';
 import type { HealthReport } from './healthCheck.js';
+import { redactText } from './redact.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -107,10 +108,10 @@ const SEVERITY_EMOJI: Record<AlertSeverity, string> = {
 function formatMessage(severity: AlertSeverity, message: string, ctx: AlertContext): string {
     const emoji = SEVERITY_EMOJI[severity];
     const ctxStr = Object.entries(ctx)
-        .map(([k, v]) => `${k}=${v}`)
+        .map(([k, v]) => `${k}=${redactText(String(v ?? ''))}`)
         .join(' | ');
     const ts = new Date().toISOString();
-    return `${emoji} [CRAWL-JOB ${severity.toUpperCase()}] ${ts}\n${message}${ctxStr ? '\nContext: ' + ctxStr : ''}`;
+    return `${emoji} [CRAWL-JOB ${severity.toUpperCase()}] ${ts}\n${redactText(message)}${ctxStr ? '\nContext: ' + ctxStr : ''}`;
 }
 
 // ─── Channel Senders ─────────────────────────────────────────────────────────
@@ -176,12 +177,14 @@ async function sendEmail(severity: AlertSeverity, message: string, ctx: AlertCon
     const subject = `[crawl-job] ${severity.toUpperCase()} Alert`;
     const body = formatMessage(severity, message, ctx);
 
-    // Use `mail` command — available on most Linux servers (requires postfix/ssmtp/msmtp).
-    // If not available, install: sudo apt install mailutils
-    const cmd = `echo "${body.replace(/"/g, '\\"')}" | mail -s "${subject}" "${ALERT_EMAIL}"`;
-
+    // `mail` is invoked directly with an argv array — never through a shell, so a
+    // message body or recipient can never become shell syntax.
+    // Requires postfix/ssmtp/msmtp (Debian/Ubuntu: sudo apt install mailutils).
     return new Promise((resolve) => {
-        childProc.exec(cmd, { timeout: 10_000 }, (err) => {
+        let settled = false;
+        const finish = (err?: Error) => {
+            if (settled) return;
+            settled = true;
             if (err) {
                 log.warning(`[Alerts] Email send failed: ${err.message}`);
             } else {
@@ -189,7 +192,22 @@ async function sendEmail(severity: AlertSeverity, message: string, ctx: AlertCon
                 log.info(`[Alerts] Email alert sent to ${ALERT_EMAIL} (${severity}).`);
             }
             resolve(); // Never reject — alert failure must not crash the crawler
+        };
+
+        const child = childProc.spawn('mail', ['-s', subject, ALERT_EMAIL], {
+            stdio: ['pipe', 'ignore', 'ignore'],
+            timeout: 10_000,
         });
+
+        child.on('error', (err) => finish(err));
+        child.on('close', (code) => {
+            if (code === 0) finish();
+            else finish(new Error(`mail exited with status ${code ?? 'signal'}`));
+        });
+
+        // Ignore EPIPE when the mailer exits before consuming the body.
+        child.stdin.on('error', () => { /* reported via close/error */ });
+        child.stdin.end(body);
     });
 }
 
@@ -214,17 +232,25 @@ export async function sendAlert(
         return;
     }
 
+    // Alerts quote error text and configuration; redact before any channel or
+    // log file sees it. The context is flattened to strings first so that
+    // credential-bearing URLs cannot slip through as non-string values.
+    const safeMessage = redactText(message);
+    const safeContext: AlertContext = Object.fromEntries(
+        Object.entries(context).map(([k, v]) => [k, v === undefined ? v : redactText(String(v))])
+    );
+
     // Always log the alert to the crawler log regardless of channels
-    const formatted = formatMessage(severity, message, context);
+    const formatted = formatMessage(severity, safeMessage, safeContext);
     if (severity === 'critical') log.error(formatted);
     else if (severity === 'warning') log.warning(formatted);
     else log.info(formatted);
 
     // Send to all channels concurrently
     await Promise.allSettled([
-        sendSlack(severity, message, context),
-        sendWebhook(severity, message, context),
-        sendEmail(severity, message, context),
+        sendSlack(severity, safeMessage, safeContext),
+        sendWebhook(severity, safeMessage, safeContext),
+        sendEmail(severity, safeMessage, safeContext),
     ]);
 }
 

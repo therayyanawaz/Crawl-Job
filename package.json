@@ -4,7 +4,7 @@
   "main": "dist/main.js",
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "tsx watch src/main.ts",
@@ -21,11 +21,13 @@
     "export": "tsx src/export.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit",
+    "preflight": "node dist/utils/preflight.js",
+    "preflight:json": "node dist/utils/preflight.js --json",
     "test": "npm run build && node tests/run.mjs",
     "test:verbose": "npm run build && node tests/run.mjs --verbose",
     "test:watch": "node --watch tests/run.mjs",
     "test:fast": "node tests/run.mjs",
+    "test:live": "npm run build && node --env-file-if-exists=.env tests/run.mjs --live",
     "archive": "tsx src/maintenance.ts archive",
     "archive:preview": "tsx src/maintenance.ts archive --dry-run",
     "archive:status": "tsx src/maintenance.ts status",
@@ -104,7 +106,9 @@
     "benchmark:small": "npm run build && node scripts/benchmark-runner.mjs --profile small",
     "benchmark:medium": "npm run build && node scripts/benchmark-runner.mjs --profile medium",
     "benchmark:large": "npm run build && node scripts/benchmark-runner.mjs --profile large",
-    "testsprite": "npx @testsprite/testsprite-mcp@latest"
+    "testsprite": "npx @testsprite/testsprite-mcp@latest",
+    "config": "node dist/config/show.js",
+    "config:json": "node dist/config/show.js --json"
   },
   "keywords": [
     "crawl-job",
@@ -124,7 +128,9 @@
     "cheerio": "^1.2.0",
     "crawlee": "^3.16.0",
     "dotenv": "^17.3.1",
+    "got-scraping": "^4.2.2",
     "https-proxy-agent": "^7.0.6",
+    "js-yaml": "^4.3.3",
     "pg": "^8.18.0",
     "playwright": "^1.58.2",
     "turndown": "^7.2.2",

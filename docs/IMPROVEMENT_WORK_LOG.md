@@ -1,0 +1,156 @@
+# Improvement work log
+
+Append-only record of the repair programme. Newest entries at the bottom.
+`docs/IMPROVEMENT_STATUS.json` is the machine-readable ledger; this file is the
+narrative and the evidence trail.
+
+**Baseline:** `98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c`, `main`, clean tree.
+
+---
+
+## 2026-12-08 — W01 baseline, ADR and execution record
+
+- Recorded runtimes (Node 22.23.1, npm 10.9.8, Windows 11) and baseline gates in
+  `docs/baseline-98df23b4.md`:
+  - `npx tsc --noEmit` → 0
+  - `npm run build` → 0
+  - `node tests/run.mjs` → **64 passed / 45 failed / 1 skipped**
+  - `model-select` build/tests not runnable at baseline (no `node_modules`).
+- All 45 test failures shared one root cause: the provider loader imported
+  adapters via a bare Windows path and Node rejected the `c:` URL scheme. The
+  suite had only ever been green on Linux.
+- Wrote `docs/adr/0001-persistence-and-worker-scope.md`: PostgreSQL is the
+  canonical job record, Crawlee storage is operational, expiry is a soft close,
+  and the supported worker scope is a single process.
+- Hardened `tests/run.mjs`: a suite contributing no tests now fails, a run that
+  executes zero tests fails, and every test has a timeout (30 s default,
+  `TEST_TIMEOUT_MS` override). Live network suites moved behind
+  `RUN_LIVE_TESTS=1` / `--live` so the default run is deterministic.
+
+## 2026-12-08 — W02 containment
+
+- Serper: deleted the embedded credential (also removed the copy in
+  `.env.example`). Without `SERPER_API_KEY` the source returns
+  `status: "misconfigured"` and performs **zero** HTTP requests.
+- LLM credentials: a provider's key is read only from that provider's own
+  variable. Removed the cross-provider `*_API_KEY` scan and the ambient
+  `GEMINI_API_KEY` fallback. An unknown provider now produces `configError`
+  instead of silently becoming Ollama.
+- Retention: `validateRetentionDays` rejects NaN, infinities, negatives,
+  fractions and implausible windows; used by cleanup, archive and maintenance
+  before any filesystem work.
+- Cleanup: preview and execution consume one `eligible[]` list built from a
+  single predicate, so a dry run cannot select a different set.
+- Liveness: `429`/`5xx` classify as `rate_limited`/`unavailable`; an expired
+  posting is soft-closed (`liveness_status`, `closed_at`, `closure_reason`).
+  The `DELETE FROM jobs` statement is gone.
+- Batch: the unimplemented stage pipeline throws `BatchNotImplementedError` and
+  exits **3**; `--dry-run` prints a plan and writes no state.
+- JSearch: per-key cooldown replaces the set that reset itself when all keys
+  were exhausted; a throttled key is never resent; the source reports
+  `misconfigured`/`rate_limited` instead of empty success.
+- Tests: new `tests/containment.spec.js` covers every claim above, including a
+  subprocess check that a refused batch writes no state and that a cleanup
+  preview leaves fixture bytes untouched.
+
+## 2026-12-08 — W03 bootstrap and command imports
+
+- Declared `js-yaml` (the missing boot dependency) and `got-scraping`; lockfile
+  updated deliberately.
+- Added `src/utils/entrypoint.ts`. Every CLI module is now
+  `export async function main()` + `isDirectExecution(import.meta.url)`, so
+  importing a command has no side effects.
+- **Bug found while verifying:** the guard's default parameter was
+  `import.meta.url`, which is evaluated inside `entrypoint.ts`, so *every*
+  command silently did nothing. The URL is now a required argument and a
+  subprocess test runs `dist/utils/preflight.js` to keep this from regressing.
+- Added `src/utils/preflight.ts` / `npm run preflight`: Node vs `engines`, every
+  declared dependency resolves, every shipped command module exists. No network,
+  no database.
+- Verified a production-only install: a temp directory with `package.json`,
+  `package-lock.json` and `dist/`, `npm ci --omit=dev`, then preflight → exit 0.
+
+## 2026-12-08 — W04 runtime policy
+
+- Chose Node **>=22.13.0** as the floor (`node:sqlite` unflagged) and
+  **22.23.1** as the deployment version. Documented in `docs/RUNTIME.md`.
+- Reconciled `engines`, `.nvmrc`, `model-select` engines/build target
+  (`tsup --target node22`), `Dockerfile`, `docker-compose.yml` and the systemd
+  unit.
+- `Dockerfile`: pinned `node:22.23.1-slim` in both stages, production-only
+  runtime dependencies, Chromium installed into a shared path, runs as `node`,
+  no `EXPOSE`, self-check at build time.
+- `docker-compose.yml`: removed the port mapping and the healthcheck that polled
+  a nonexistent `/health` server; the probe is now `node dist/utils/preflight.js`.
+- systemd: removed `ExecStartPre` compilation (deployment builds the artifact);
+  preflight replaced it. Deleted the stale duplicate `deploy/job-crawler.service`.
+
+## 2026-12-08 — W05 dependency triage
+
+- Root: 29 advisories (12 high) → 13 (0 high, 0 critical) via `npm audit fix`
+  (crawlee 3.16 → 3.18.3, zod 4.3.6 → 4.6.7 and transitive updates).
+- model-select: 12 advisories (3 critical, 6 high) → 1 low; vitest 2.1.9 →
+  5.1.2 with vite 8, then `npm audit fix`. All 13 model-select tests and the
+  tsup build pass.
+- Reinstalled both trees from their lockfiles (`npm ci`) and re-ran the gates.
+- Retained findings (crawlee 3.x major-upgrade advisories, esbuild dev-server
+  low) recorded in `docs/DEPENDENCY_EXCEPTIONS.md` with reachability, owner and
+  expiry 2027-03-31.
+
+## Verification snapshot after W01–W05
+
+```
+npx tsc                      exit 0
+node tests/run.mjs           115 passed | 0 failed | 0 skipped (16 suites)
+node dist/utils/preflight.js  exit 0 (Node 22.23.1, 12 deps, 9 command modules)
+model-select: npm test       13 passed; npm run build exit 0
+production-only install      npm ci --omit=dev + preflight exit 0
+```
+
+## External actions required
+
+- **Rotate/revoke the Serper credential** that existed in `src/sources/serperApi.ts`,
+  `.env.example` and git history at `98df23b4`. The value was removed without
+  being printed; history was not rewritten.
+
+
+## 2026-12-08 — W06: Unify configuration bootstrap, schema, precedence and storage paths
+
+- Added `src/config/show.ts` (`npm run config`, `--json`) and made the old,  `scripts/validate-env.mjs` delegate to it, so there is one schema again.,- Booleans are parsed strictly; numbers are bounded positive integers; URLs must,  be absolute http(s); inverted health thresholds and malformed query documents,  are rejected before startup.,- All CLI entrypoints now import the bootstrap: an invalid environment exits 2,  with the offending variable named, before any storage or network side effect.,- Not yet done: portal filter nesting/migration, the four consumer surfaces of,  the example schema, and the no-op company-title prefilter.
+
+
+## 2026-12-08 — W07: Define shared job, source, evaluation and persistence outcomes
+
+- Added `src/domain/outcomes.ts` and `src/domain/jobSchema.ts` (zod).,- Batch validation keeps valid neighbours: a three-record fixture yields two,  accepted observations and one rejection naming the source id and field.,- Evidence is mandatory for hydration; an empty evidence map rejects the record.,- Impossible calendar dates are normalized to null instead of rolling over.,- Persistence outcomes are explicit; not yet used by `jobStore` (that is W10).
+
+
+## 2026-12-08 — W08: Design and implement conservative, source-aware identity
+
+- Added `src/domain/identity.ts`: exact source id, strong canonical URL, weak,  content key. Weak identities are never allowed to overwrite stored rows.,- URL canonicalization drops tracking parameters, fragments and case noise.,- Not yet wired into `dedup.ts`/`jobStore`; that is the next W08 step and part of,  the W10 ingestion contract.
+
+
+## 2026-12-08 — W09: Add versioned, recoverable data migrations and temporal updates
+
+- Migrations are now versioned rows with checksums instead of a single,  unconditional script; a changed shipped migration and an unknown applied id,  both stop the runner.,- `--check` prints pending work and exits 3, so CI can gate deployment.,- Not executed against PostgreSQL here; the next session must rehearse fresh and,  legacy databases on disposable infrastructure.
+
+
+## 2026-12-08 — W36: Implement evidence-based, non-destructive liveness
+
+- Fixed the unreachable 503 branch (was reported as a permanent server failure;,  now uncertain, or bot_challenge when the body contains a challenge).,- Added `livenessUpdateStatement` and wired the non-expiry path through it, so a,  posting seen live again is reopened instead of staying closed.,- Asserted that transient verdicts never write `closed_at`/`closure_reason`.,- Still open: HEAD404+GET200 confirmation flow, identity/apply-route comparison,,  retry scheduling and report freshness.
+
+
+## 2026-12-08 — W39: Unify maintenance planning, preview, execution and exit status
+
+- Added a shared plan/execute module with an explicit preview mode distinction,,  per-item outcomes, failure gating and cross-store comparison.,- Maintenance now refuses unknown flags and a valueless `--days` with exit 2,,  and the full cycle will not delete archives after a failed archive phase.,- Archive/cleanup still build their own candidate lists; moving them onto,  `buildPlan` is the next step before W39 can be verified.
+
+
+## 2026-12-08 — W09: Add versioned, recoverable data migrations and temporal updates
+
+- Started a disposable PostgreSQL 16 container (`crawljob-pg-test`, 127.0.0.1:55432) and executed the migration runner against it.,- Fresh path proven: 2 pending (exit 3) → applied → no-op re-run → up to date (exit 0).,- Drift path proven: unknown applied migration id is refused with exit 2.,- Legacy path found a real defect: an old `jobs` table failed at 0002 because,  `source` was never added. 0001 now backfills every column the indexes use; the,  legacy rehearsal exits 0.,- Scratch databases: crawl_job_test, crawl_job_legacy (disposable, local only).
+
+## Known gaps (tracked, not silently fixed)
+
+- 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
+  ledger for the exact claim per package.
+- Deployment, live database migrations and provider live tests were **not**
+  executed in this environment.

@@ -633,6 +633,12 @@ export async function extractJobsFromHtml(
     ollamaBaseUrl: string = OLLAMA_BASE_URL
 ): Promise<OllamaJobRecord[]> {
     const config = loadLLMConfig();
+    if (config.configError) {
+        // Fail closed: an unusable LLM configuration must not silently fall
+        // through to "no jobs extracted from this page".
+        console.error(`[LLMExtractor] LLM disabled — ${config.configError}`);
+        return [];
+    }
     const callerProvidedOverride = arguments.length >= 4;
     const overrideBaseUrl = callerProvidedOverride ? ollamaBaseUrl : undefined;
 

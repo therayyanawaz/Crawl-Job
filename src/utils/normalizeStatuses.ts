@@ -1,3 +1,4 @@
+import '../config/env.js'; // validate configuration before any command logic
 /**
  * src/utils/normalizeStatuses.ts
  *
@@ -18,6 +19,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as yaml from 'js-yaml';
 import { log } from 'crawlee';
+import { isDirectExecution } from './entrypoint.js';
 
 // ─── Canonical States ─────────────────────────────────────────────────────────
 
@@ -310,7 +312,9 @@ Usage:
     }
 }
 
-main().catch(err => {
-    console.error('Status normalization failed:', err);
-    process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+    main().catch(err => {
+        console.error('Status normalization failed:', err);
+        process.exit(1);
+    });
+}

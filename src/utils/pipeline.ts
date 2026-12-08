@@ -1,3 +1,4 @@
+import '../config/env.js'; // validate configuration before any command logic
 /**
  * src/utils/pipeline.ts
  *
@@ -17,6 +18,7 @@ import { resolve } from 'node:path';
 import { query, pingDb, closeDb } from './db.js';
 import { loadProviders, fetchJobsForEntry } from '../providers/index.js';
 import { log } from 'crawlee';
+import { isDirectExecution } from './entrypoint.js';
 import { verifyPortalSlugs, printVerificationResults, runAddCommand } from './portalVerifier.js';
 import { validatePortalsFile, printValidationResult, runSelfTest } from './portalValidator.js';
 import { syncTracker, queryTracker, historyTracker, exportTracker } from './applicationTracker.js';
@@ -721,7 +723,9 @@ Examples:
     }
 }
 
-main().catch((err) => {
-    console.error('Verification failed:', err);
-    process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+    main().catch((err) => {
+        console.error('Verification failed:', err);
+        process.exit(1);
+    });
+}

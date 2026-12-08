@@ -10,7 +10,7 @@
 
 import { readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { log } from 'crawlee';
 import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js';
 import { makeHttpCtx } from './_http.js';
@@ -42,7 +42,9 @@ export async function loadProviders(): Promise<Provider[]> {
     for (const file of entries) {
         const filePath = join(providersDir, file);
         try {
-            const mod = await import(filePath);
+            // A bare filesystem path is not a valid ESM specifier: on Windows it
+            // parses as the "c:" scheme and every provider fails to load.
+            const mod = await import(pathToFileURL(filePath).href);
             const provider: Provider | undefined = mod.default ?? mod.provider;
             if (provider && typeof provider.id === 'string' && typeof provider.fetch === 'function') {
                 providers.push(provider);

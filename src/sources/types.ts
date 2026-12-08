@@ -37,12 +37,27 @@ export type SourceTier =
 
 // ─── Source Result ────────────────────────────────────────────────────────────
 
+/**
+ * Explicit outcome of a source attempt. A source that returns zero jobs must
+ * say *why* it returned zero — "nothing matched" is not the same as "blocked",
+ * "rate limited", "misconfigured" or "failed".
+ */
+export type SourceOutcomeStatus =
+    | 'completed'        // finished and produced at least one usable listing
+    | 'completed_empty'  // finished successfully; the source legitimately had nothing
+    | 'partial'          // finished with a known truncation/coverage gap
+    | 'blocked'          // access denied / CAPTCHA / anti-bot
+    | 'rate_limited'     // provider throttled the request
+    | 'misconfigured'    // required configuration or credentials are absent
+    | 'failed';          // unexpected error
+
 export interface SourceResult {
     source: string;
     tier: SourceTier;
     jobs: RawJobListing[];
     durationMs: number;
     error?: string;
+    status?: SourceOutcomeStatus;
 }
 
 // ─── Search Query ─────────────────────────────────────────────────────────────

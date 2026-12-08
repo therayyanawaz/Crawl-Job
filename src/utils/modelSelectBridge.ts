@@ -6,6 +6,12 @@ export interface LLMProviderConfig {
     modelId: string;
     modelName: string;
     apiKey: string | null;
+    /**
+     * Non-secret description of why this configuration cannot be used as-is
+     * (unknown provider, missing credential for the selected provider, invalid
+     * numeric limits). `null` means the configuration is usable.
+     */
+    configError?: string | null;
     baseUrl: string;
     apiFormat: 'openai' | 'anthropic' | 'ollama' | 'gemini';
     authHeader: string | null;
@@ -159,21 +165,56 @@ const PROVIDER_MAP: Record<string, ProviderConfigShape> = {
     },
 };
 
+/**
+ * Documented configuration precedence for the LLM provider:
+ *
+ *   1. `MODEL_ID` in the process environment (explicit override, works with no
+ *      `.env.modelselect` file at all).
+ *   2. `MODEL_ID` in `.env.modelselect`.
+ *   3. `ollama/$OLLAMA_MODEL` (or the built-in default) when neither is set.
+ *
+ * Secrets are resolved *only* by the selected provider's own variable
+ * (`getEnvVarName`). A key that belongs to a different provider is never used,
+ * so a stray `OPENAI_API_KEY` cannot be sent to Groq.
+ */
 export function loadLLMConfig(): LLMProviderConfig {
     const envFilePath = path.join(process.cwd(), '.env.modelselect');
 
+    let fileVars: Record<string, string> = {};
     if (existsSync(envFilePath)) {
-        const raw = readFileSync(envFilePath, 'utf8');
-        const parsed = parseEnvFile(raw);
+        fileVars = parseEnvFile(readFileSync(envFilePath, 'utf8'));
+    }
 
-        const fullModelId = parsed.MODEL_ID;
-        if (fullModelId) {
-            return buildConfig(fullModelId, parsed);
-        }
+    const explicitModelId = (process.env.MODEL_ID ?? '').trim();
+    if (explicitModelId) {
+        return buildConfig(explicitModelId, fileVars);
+    }
+
+    const fileModelId = (fileVars.MODEL_ID ?? '').trim();
+    if (fileModelId) {
+        return buildConfig(fileModelId, fileVars);
     }
 
     const ollamaModel = process.env.OLLAMA_MODEL ?? 'qwen2.5:32b-instruct-q8_0';
     return buildConfig(`ollama/${ollamaModel}`, {});
+}
+
+/** Reads a bounded numeric setting, falling back when the value is unusable. */
+function readBoundedNumber(
+    raw: string | undefined,
+    fallback: number,
+    min: number,
+    max: number,
+    label: string,
+    warnings: string[]
+): number {
+    if (raw === undefined || raw === '') return fallback;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < min || value > max) {
+        warnings.push(`${label}=${JSON.stringify(raw)} is outside [${min}, ${max}]; using ${fallback}`);
+        return fallback;
+    }
+    return value;
 }
 
 function parseEnvFile(content: string): Record<string, string> {
@@ -203,10 +244,29 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
     const provider = parts[0] ?? 'ollama';
     const modelName = parts.slice(1).join('/') || 'llama3.3';
 
+    const warnings: string[] = [];
     const providerDef = PROVIDER_MAP[provider];
     if (!providerDef) {
-        console.warn(`[ModelSelectBridge] Unknown provider "${provider}" — falling back to Ollama`);
-        return buildConfig(`ollama/${modelName || 'llama3.3'}`, envVars);
+        // Never silently substitute a different provider: the operator asked
+        // for something we cannot serve, and local inference may not exist.
+        warnings.push(
+            `unknown provider "${provider}" (known: ${Object.keys(PROVIDER_MAP).sort().join(', ')})`
+        );
+        return {
+            provider,
+            modelId: fullModelId,
+            modelName,
+            apiKey: null,
+            baseUrl: '',
+            apiFormat: 'openai',
+            authHeader: null,
+            extraHeaders: {},
+            timeoutMs: 120_000,
+            temperature: 0,
+            maxTokens: 4096,
+            fallback: null,
+            configError: warnings.join('; '),
+        };
     }
 
     const providerEnvVar = getEnvVarName(provider);
@@ -214,24 +274,18 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
 
     let apiKey: string | null = null;
     if (requiresApiKey) {
-        const keyFromEnvFile = envVars[providerEnvVar]
-            ?? Object.entries(envVars)
-                .filter(([k, v]) => (
-                    k !== 'MODEL_ID'
-                    && k !== 'FALLBACK_MODEL_ID'
-                    && /(_API_KEY|_TOKEN)$/i.test(k)
-                    && Boolean(v && v.length > 0)
-                ))
-                .map(([, v]) => v)
-                .find((v) => Boolean(v && v.length > 0))
-            ?? null;
-
-        apiKey = keyFromEnvFile ?? process.env[providerEnvVar] ?? null;
+        // Only this provider's own variable — never another provider's key.
+        const fromEnv = (process.env[providerEnvVar] ?? '').trim();
+        const fromFile = (envVars[providerEnvVar] ?? '').trim();
+        apiKey = fromEnv || fromFile || null;
+        if (!apiKey) {
+            warnings.push(`missing credential: set ${providerEnvVar}`);
+        }
     }
 
     let baseUrl = providerDef.baseUrl;
     if (provider === 'ollama') {
-        baseUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+        baseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/+$/, '');
     }
 
     const baseConfig: LLMProviderConfig = {
@@ -243,13 +297,20 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
         apiFormat: providerDef.apiFormat,
         authHeader: providerDef.authHeader,
         extraHeaders: providerDef.extraHeaders,
-        timeoutMs: Number(process.env.LLM_TIMEOUT_MS ?? process.env.OLLAMA_TIMEOUT_MS ?? 120000),
-        temperature: Number(process.env.LLM_TEMPERATURE ?? process.env.OLLAMA_TEMPERATURE ?? 0),
-        maxTokens: Number(process.env.LLM_MAX_TOKENS ?? process.env.OLLAMA_MAX_TOKENS ?? 4096),
+        timeoutMs: readBoundedNumber(
+            process.env.LLM_TIMEOUT_MS ?? process.env.OLLAMA_TIMEOUT_MS, 120_000, 1_000, 600_000,
+            'LLM_TIMEOUT_MS', warnings),
+        temperature: readBoundedNumber(
+            process.env.LLM_TEMPERATURE ?? process.env.OLLAMA_TEMPERATURE, 0, 0, 2,
+            'LLM_TEMPERATURE', warnings),
+        maxTokens: Math.trunc(readBoundedNumber(
+            process.env.LLM_MAX_TOKENS ?? process.env.OLLAMA_MAX_TOKENS, 4096, 1, 200_000,
+            'LLM_MAX_TOKENS', warnings)),
         fallback: null,
+        configError: warnings.length > 0 ? warnings.join('; ') : null,
     };
 
-    const fallbackId = envVars.FALLBACK_MODEL_ID;
+    const fallbackId = (envVars.FALLBACK_MODEL_ID ?? process.env.FALLBACK_MODEL_ID ?? '').trim();
     if (fallbackId && fallbackId !== fullModelId) {
         const fallback = buildConfig(fallbackId, envVars);
         fallback.fallback = null;

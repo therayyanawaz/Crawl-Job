@@ -31,7 +31,13 @@ import { log } from 'crawlee';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type LivenessStatus = 'live' | 'expired' | 'bot_challenge' | 'uncertain';
+export type LivenessStatus =
+    | 'live'
+    | 'expired'        // strong, confirmed closure evidence — soft-closed, never hard-deleted
+    | 'bot_challenge'
+    | 'rate_limited'
+    | 'unavailable'
+    | 'uncertain';
 
 export interface LivenessResult {
     status: LivenessStatus;
@@ -43,6 +49,7 @@ export interface LivenessResult {
 
 export interface ReverifyResult {
     checked: number;
+    /** Jobs soft-closed this run. Records are retained and can be reopened. */
     expired: number;
     challenged: number;
     uncertain: number;
@@ -304,7 +311,25 @@ export function classifyLiveness(params: {
     const { statusCode, pageTitle, bodyText, pageUrl } = params;
     const combined = `${pageTitle} ${bodyText}`.toLowerCase();
 
-    // 1. Hard HTTP expiry signals
+    // 0. Throttling and transient server failures are never closure evidence.
+    if (statusCode === 429) {
+        return { status: 'rate_limited', reason: 'HTTP 429 Too Many Requests', statusCode };
+    }
+    if (statusCode !== null && statusCode >= 500) {
+        // 503 is frequently a load-shedding/proxy response and says nothing about
+        // the posting; only treat it as unavailable when it is not a challenge.
+        if (statusCode === 503) {
+            if (BOT_CHALLENGE_PATTERNS.some((p) => p.test(combined))) {
+                return { status: 'bot_challenge', reason: 'HTTP 503 with anti-bot patterns', statusCode };
+            }
+            return { status: 'uncertain', reason: 'HTTP 503 Service Unavailable — temporary', statusCode };
+        }
+        return { status: 'unavailable', reason: `HTTP ${statusCode} server error`, statusCode };
+    }
+
+    // 1. Hard HTTP expiry signals.
+    // NOTE: a HEAD 404 is not accepted as proof on its own — callers must
+    // confirm with a GET before classification reaches this point.
     if (statusCode === 404) {
         return { status: 'expired', reason: 'HTTP 404 Not Found', statusCode };
     }
@@ -327,13 +352,6 @@ export function classifyLiveness(params: {
             return { status: 'expired', reason: 'HTTP 403 with expired content patterns', statusCode };
         }
         return { status: 'bot_challenge', reason: 'HTTP 403 Forbidden — possibly blocked', statusCode };
-    }
-
-    if (statusCode === 503) {
-        if (BOT_CHALLENGE_PATTERNS.some((p) => p.test(combined))) {
-            return { status: 'bot_challenge', reason: 'HTTP 503 with anti-bot patterns', statusCode };
-        }
-        return { status: 'uncertain', reason: 'HTTP 503 Service Unavailable — temporary', statusCode };
     }
 
     // 3. Check body for bot challenge patterns
@@ -371,6 +389,46 @@ export function classifyLiveness(params: {
     return { status: 'live', reason: `Default: ${bodyText.length} chars of content, no expiry signals`, statusCode };
 }
 
+/**
+ * The persistence half of a liveness decision, kept pure so it can be asserted.
+ *
+ * A later live observation REOPENS a soft-closed row (closed_at = NULL) instead
+ * of leaving a live posting marked closed. Transient verdicts never touch the
+ * closure columns.
+ */
+export function livenessUpdateStatement(
+    status: LivenessStatus,
+    reason: string,
+    id: number | string,
+): { sql: string; params: unknown[] } {
+    if (status === 'expired') {
+        return {
+            sql: `UPDATE jobs
+                    SET last_verified_at = NOW(),
+                        liveness_status = 'expired',
+                        closed_at = COALESCE(closed_at, NOW()),
+                        closure_reason = $1
+                  WHERE id = $2`,
+            params: [reason.slice(0, 500), id],
+        };
+    }
+    if (status === 'live') {
+        return {
+            sql: `UPDATE jobs
+                    SET last_verified_at = NOW(),
+                        liveness_status = 'live',
+                        closed_at = NULL,
+                        closure_reason = NULL
+                  WHERE id = $1`,
+            params: [id],
+        };
+    }
+    return {
+        sql: 'UPDATE jobs SET last_verified_at = NOW(), liveness_status = $1 WHERE id = $2',
+        params: [status, id],
+    };
+}
+
 // ─── Single URL Liveness Check ────────────────────────────────────────────────
 
 /**
@@ -403,12 +461,15 @@ export async function checkUrlLiveness(url: string): Promise<LivenessResult> {
             pageUrl: url,
         });
 
-        if (result.status === 'expired') {
-            return result;
-        }
-        if (headResp.status === 403 || headResp.status === 503) {
-            // Fall through to full GET
-        } else if (result.status !== 'uncertain') {
+        // HEAD is a cheap pre-check only. A 404/410 from HEAD is confirmed by
+        // the GET below before any closure decision is recorded, and 403/503
+        // always fall through because headers alone cannot distinguish a bot
+        // challenge from a genuinely closed posting.
+        if (
+            result.status === 'bot_challenge' ||
+            result.status === 'rate_limited' ||
+            result.status === 'unavailable'
+        ) {
             return result;
         }
     } catch {
@@ -514,15 +575,26 @@ export async function reverifyStaleJobs(
                 if (dryRun) {
                     log.info(`[Liveness] DRY-RUN: id=${row.id} "${row.title}" @ "${row.company}" → ${liveness.status} (${liveness.reason})`);
                 } else {
-                    await query(`UPDATE jobs SET last_verified_at = NOW(), liveness_status = $1 WHERE id = $2`, [liveness.status, row.id]);
                     if (liveness.status === 'expired') {
-                        await query('DELETE FROM jobs WHERE id = $1', [row.id]);
+                        // Soft-close: retain the record, its history and its
+                        // evidence. A single heuristic observation must never
+                        // destroy data; reopening stays possible.
+                        await query(
+                            `UPDATE jobs
+                                SET last_verified_at = NOW(),
+                                    liveness_status = 'expired',
+                                    closed_at = COALESCE(closed_at, NOW()),
+                                    closure_reason = $1
+                              WHERE id = $2`,
+                            [liveness.reason.slice(0, 500), row.id]
+                        );
                         result.expired++;
-                        log.info(`[Liveness] DELETED expired: id=${row.id} "${row.title}" @ "${row.company}" — ${liveness.reason}`);
-                    } else if (liveness.status === 'bot_challenge') {
-                        result.challenged++;
-                    } else if (liveness.status === 'uncertain') {
-                        result.uncertain++;
+                        log.info(`[Liveness] SOFT-CLOSED: id=${row.id} "${row.title}" @ "${row.company}" — ${liveness.reason}`);
+                    } else {
+                        const update = livenessUpdateStatement(liveness.status, liveness.reason, row.id);
+                        await query(update.sql, update.params);
+                        if (liveness.status === 'bot_challenge') result.challenged++;
+                        else if (liveness.status === 'uncertain') result.uncertain++;
                     }
                 }
                 result.checked++;
@@ -540,7 +612,7 @@ export async function reverifyStaleJobs(
 
     result.durationMs = Date.now() - start;
     log.info(
-        `[Liveness] Complete. Checked: ${result.checked} | Expired (deleted): ${result.expired} | ` +
+        `[Liveness] Complete. Checked: ${result.checked} | Expired (soft-closed): ${result.expired} | ` +
         `Bot-challenged: ${result.challenged} | Uncertain: ${result.uncertain} | Errors: ${result.errors} | ` +
         `Duration: ${(result.durationMs / 1000).toFixed(1)}s`
     );
