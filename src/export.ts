@@ -1,4 +1,5 @@
 import { Dataset } from 'crawlee';
+import { isDirectExecution } from './utils/entrypoint.js';
 
 async function exportData() {
     const dataset = await Dataset.open();
@@ -6,4 +7,6 @@ async function exportData() {
     console.log('Exported to jobs_export.csv');
 }
 
-exportData().catch(console.error);
+if (isDirectExecution(import.meta.url)) {
+    exportData().catch(console.error);
+}

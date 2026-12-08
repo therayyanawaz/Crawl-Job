@@ -13,6 +13,7 @@
 import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { isDirectExecution } from './entrypoint.js';
 
 interface DoctorCheck {
     name: string;
@@ -210,7 +211,9 @@ async function main(): Promise<void> {
     process.exit(report.errors > 0 ? 1 : 0);
 }
 
-main().catch((err) => {
-    console.error('Doctor check failed:', err);
-    process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+    main().catch((err) => {
+        console.error('Doctor check failed:', err);
+        process.exit(1);
+    });
+}

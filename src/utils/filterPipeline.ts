@@ -14,6 +14,7 @@
  */
 
 import type { Job } from '../providers/_types.js';
+import { parseCompensation, checkCompensationBounds } from './compensation.js';
 import type { PortalConfig, TitleFilter, LocationFilter, SalaryFilter, ContentFilter } from './portalConfig.js';
 
 // ─── Result ───────────────────────────────────────────────────────────────────
@@ -138,28 +139,18 @@ export function applySalaryFilter(job: Job, filter: SalaryFilter): FilterResult 
     if (!filter) return { passed: true };
     if (!job.salary) return { passed: true }; // No salary info — can't filter
 
-    // Try to extract numeric values from salary string
-    const numbers = job.salary.match(/\d[\d,]*/g);
-    if (!numbers || numbers.length === 0) return { passed: true };
+    // Salary strings are parsed with currency/period/scale awareness. Anything
+    // the parser cannot read confidently is treated as unknown and passes:
+    // silently rejecting on a guess loses real listings.
+    const parsed = parseCompensation(job.salary);
+    const verdict = checkCompensationBounds(parsed, {
+        min: filter.min,
+        max: filter.max,
+        currency: filter.currency,
+    });
 
-    const parsed = numbers.map(n => parseInt(n.replace(/,/g, ''), 10));
-    const minSalary = Math.min(...parsed);
-    const maxSalary = Math.max(...parsed);
-
-    // If max is below filter min → too low
-    if (filter.min && maxSalary < filter.min) {
-        return {
-            passed: false,
-            reason: `Salary max (${maxSalary}) below minimum (${filter.min})`,
-        };
-    }
-
-    // If min is above filter max → too high
-    if (filter.max && minSalary > filter.max) {
-        return {
-            passed: false,
-            reason: `Salary min (${minSalary}) above maximum (${filter.max})`,
-        };
+    if (verdict.outcome === 'fail') {
+        return { passed: false, reason: verdict.reason };
     }
 
     return { passed: true };

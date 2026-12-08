@@ -1,6 +1,11 @@
 # Dependencies
 node_modules/
 .git/
+tests/
+docs/
+deploy/
+model-select/
+scripts/
 
 # Build output
 dist/
@@ -13,7 +18,9 @@ log.txt
 # Environment
 .env
 .env.local
+.env.modelselect
 .env.*.local
+logs/
 
 # OS
 .DS_Store

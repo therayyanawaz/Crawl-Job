@@ -1,4 +1,5 @@
 import http from 'http';
+import { isDirectExecution } from './utils/entrypoint.js';
 
 const port = 3000;
 
@@ -8,6 +9,8 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ message: 'Success', url: req.url }));
 });
 
-server.listen(port, () => {
-    console.log(`Mock server for TestSprite listening at http://localhost:${port}`);
-});
+if (isDirectExecution(import.meta.url)) {
+    server.listen(port, () => {
+        console.log(`Mock server for TestSprite listening at http://localhost:${port}`);
+    });
+}

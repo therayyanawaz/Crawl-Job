@@ -16,6 +16,7 @@
 import { readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { log } from 'crawlee';
+import { isDirectExecution } from './entrypoint.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -149,23 +150,24 @@ class BatchState {
 
 // ─── Entry Processing ─────────────────────────────────────────────────────────
 
-async function processEntry(
-    entry: BatchEntry,
-    _config: BatchConfig
-): Promise<boolean> {
-    log.info(`[Batch] Processing: ${entry.title} @ ${entry.company} (${entry.url})`);
-
-    // Simulate processing — in production this would run the full evaluation pipeline
-    await new Promise(r => setTimeout(r, 500 + Math.random() * 1000));
-
-    // Placeholder: in a full implementation, this would:
-    // 1. Fetch the job URL
-    // 2. Run the evaluation against candidate profile
-    // 3. Generate a report
-    // 4. Generate a tailored CV PDF if score >= threshold
-    // 5. Append to tracker
-
-    return true;
+/**
+ * The stage pipeline this command promises (fetch/hydrate → evaluate → report →
+ * CV/artifact → tracker transition) is **not implemented**.
+ *
+ * Returning `true` from a placeholder used to mark every entry `completed` and
+ * report a successful batch without producing a single artifact. The runner now
+ * refuses to run instead of fabricating completion; `--dry-run` still prints an
+ * operation plan so operators can see what would be processed.
+ */
+class BatchNotImplementedError extends Error {
+    constructor() {
+        super(
+            'Batch processing is not implemented: no fetch, evaluation, report, CV or tracker ' +
+            'stages exist yet. Nothing was marked completed. Use --dry-run to preview the input, ' +
+            'or run the evaluation pipeline directly (npm run tracker evaluate).'
+        );
+        this.name = 'BatchNotImplementedError';
+    }
 }
 
 // ─── Batch Runner ─────────────────────────────────────────────────────────────
@@ -174,7 +176,7 @@ async function runBatch(config: BatchConfig): Promise<void> {
     const state = new BatchState(config.stateFile);
     state.load();
 
-    // Load input file if state is empty
+    // Load input file if state is empty (never persisted for a dry run).
     if (state.summary().total === 0) {
         const inputContent = readFileSync(config.inputFile, 'utf-8');
         const lines = inputContent.trim().split('\n').slice(1); // Skip header
@@ -191,7 +193,8 @@ async function runBatch(config: BatchConfig): Promise<void> {
                 });
             }
         }
-        state.save();
+        // Deliberately not persisted here: a refused (non-dry-run) batch must not
+        // leave a state file implying work was accepted. `--dry-run` is pure.
     }
 
     const pending = state.getPending();
@@ -201,48 +204,17 @@ async function runBatch(config: BatchConfig): Promise<void> {
         return;
     }
 
-    log.info(`[Batch] Starting batch: ${pending.length} pending entries`);
-    log.info(`[Batch] Parallel workers: ${config.parallel}`);
-
-    // Process in parallel chunks
-    for (let i = 0; i < pending.length; i += config.parallel) {
-        const chunk = pending.slice(i, i + config.parallel);
-
-        const promises = chunk.map(async (entry) => {
-            state.markProcessing(entry.id);
-            state.save();
-
-            try {
-                const success = await processEntry(entry, config);
-
-                if (config.dryRun) {
-                    log.info(`[Batch] DRY-RUN: would process ${entry.title}`);
-                    state.markCompleted(entry.id);
-                } else if (success) {
-                    state.markCompleted(entry.id);
-                } else {
-                    state.markFailed(entry.id);
-                }
-            } catch {
-                state.markFailed(entry.id);
-            }
-
-            state.save();
-        });
-
-        await Promise.allSettled(promises);
+    // Dry-run is a pure operation plan: no state rewrite, no external calls.
+    if (config.dryRun) {
+        log.info(`[Batch] DRY-RUN: ${pending.length} pending entr(y/ies) would be processed`);
+        for (const entry of pending) {
+            log.info(`[Batch] DRY-RUN: ${entry.title || '(no title)'} @ ${entry.company || '(no company)'} — ${entry.url}`);
+        }
+        log.info('[Batch] DRY-RUN complete. No files, state or tracker records were changed.');
+        return;
     }
 
-    // Final summary
-    const summary = printSummary(state);
-
-    // Auto-run post-processing on completion
-    if (!config.dryRun) {
-        log.info('[Batch] Batch complete — running post-processing...');
-        // In production: run merge-tracker, reconcile-pipeline, verify-pipeline
-    }
-
-    log.info(`[Batch] Batch run finished in ${summary.time}s`);
+    throw new BatchNotImplementedError();
 }
 
 function printSummary(state: BatchState): { total: number; pending: number; completed: number; failed: number; rateLimited: number; time: number } {
@@ -269,9 +241,18 @@ function parseArgs(): BatchConfig {
                 config.outputDir = resolve(process.cwd(), args[++i]);
                 config.stateFile = resolve(config.outputDir, 'state.tsv');
                 break;
-            case '--parallel':
-                config.parallel = parseInt(args[++i], 10) || 1;
+            case '--parallel': {
+                // Reject non-positive / non-numeric concurrency before any loop
+                // runs: a negative value made the chunked loop non-terminating.
+                const rawParallel = args[++i];
+                const parsedParallel = Number(rawParallel);
+                if (!Number.isInteger(parsedParallel) || parsedParallel < 1 || parsedParallel > 32) {
+                    console.error(`[Batch] ✗ --parallel must be an integer between 1 and 32 (received ${JSON.stringify(rawParallel)})`);
+                    process.exit(2);
+                }
+                config.parallel = parsedParallel;
                 break;
+            }
             case '--dry-run':
                 config.dryRun = true;
                 break;
@@ -358,7 +339,13 @@ async function main(): Promise<void> {
     await runBatch(config);
 }
 
-main().catch((err) => {
-    log.error(`[Batch] Fatal error: ${err.message}`);
-    process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+    main().catch((err) => {
+    if (err instanceof BatchNotImplementedError) {
+        log.error(`[Batch] ✗ ${err.message}`);
+        process.exit(3); // distinct from generic failure: "not supported"
+    }
+        log.error(`[Batch] Fatal error: ${err.message}`);
+        process.exit(1);
+    });
+}

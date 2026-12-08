@@ -1,7 +1,18 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { checkLLMHealth, setOllamaAvailable } from '../services/llmExtractor.js';
-import { loadLLMConfig } from './modelSelectBridge.js';
+import { loadLLMConfig, type LLMProviderConfig } from './modelSelectBridge.js';
+
+/**
+ * Reports credential state without ever printing secret material. A provider
+ * that does not require a key is reported as such; a provider that requires one
+ * but has none is reported as `missing`, never `not required`.
+ */
+function describeKeyState(config: LLMProviderConfig): string {
+    if (config.authHeader === null && config.apiFormat !== 'gemini') return 'not required';
+    if (!config.apiKey) return 'missing';
+    return `present (${config.apiKey.length} chars)`;
+}
 
 export async function initLLM(): Promise<void> {
     const envFilePath = path.join(process.cwd(), '.env.modelselect');
@@ -18,7 +29,10 @@ export async function initLLM(): Promise<void> {
     console.info(`[LLMSetup] Provider : ${config.provider}`);
     console.info(`[LLMSetup] Model    : ${config.modelId}`);
     console.info(`[LLMSetup] Format   : ${config.apiFormat}`);
-    console.info(`[LLMSetup] Key      : ${config.apiKey ? `****${config.apiKey.slice(-4)}` : 'not required'}`);
+    console.info(`[LLMSetup] Key      : ${describeKeyState(config)}`);
+    if (config.configError) {
+        console.warn(`[LLMSetup] ⚠  Configuration problem: ${config.configError}`);
+    }
 
     const healthy = await checkLLMHealth(config);
     setOllamaAvailable(healthy);
