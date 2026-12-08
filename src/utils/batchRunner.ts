@@ -13,6 +13,7 @@
  *   npx tsx src/utils/batchRunner.ts --watch
  */
 
+import '../config/env.js'; // validate configuration before any command logic
 import { readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { log } from 'crawlee';

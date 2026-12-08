@@ -113,6 +113,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
   `.env.example` and git history at `98df23b4`. The value was removed without
   being printed; history was not rewritten.
 
+
+## 2026-12-08 — W06: Unify configuration bootstrap, schema, precedence and storage paths
+
+- Added `src/config/show.ts` (`npm run config`, `--json`) and made the old,  `scripts/validate-env.mjs` delegate to it, so there is one schema again.,- Booleans are parsed strictly; numbers are bounded positive integers; URLs must,  be absolute http(s); inverted health thresholds and malformed query documents,  are rejected before startup.,- All CLI entrypoints now import the bootstrap: an invalid environment exits 2,  with the offending variable named, before any storage or network side effect.,- Not yet done: portal filter nesting/migration, the four consumer surfaces of,  the example schema, and the no-op company-title prefilter.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
