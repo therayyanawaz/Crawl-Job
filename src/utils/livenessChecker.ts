@@ -389,6 +389,46 @@ export function classifyLiveness(params: {
     return { status: 'live', reason: `Default: ${bodyText.length} chars of content, no expiry signals`, statusCode };
 }
 
+/**
+ * The persistence half of a liveness decision, kept pure so it can be asserted.
+ *
+ * A later live observation REOPENS a soft-closed row (closed_at = NULL) instead
+ * of leaving a live posting marked closed. Transient verdicts never touch the
+ * closure columns.
+ */
+export function livenessUpdateStatement(
+    status: LivenessStatus,
+    reason: string,
+    id: number | string,
+): { sql: string; params: unknown[] } {
+    if (status === 'expired') {
+        return {
+            sql: `UPDATE jobs
+                    SET last_verified_at = NOW(),
+                        liveness_status = 'expired',
+                        closed_at = COALESCE(closed_at, NOW()),
+                        closure_reason = $1
+                  WHERE id = $2`,
+            params: [reason.slice(0, 500), id],
+        };
+    }
+    if (status === 'live') {
+        return {
+            sql: `UPDATE jobs
+                    SET last_verified_at = NOW(),
+                        liveness_status = 'live',
+                        closed_at = NULL,
+                        closure_reason = NULL
+                  WHERE id = $1`,
+            params: [id],
+        };
+    }
+    return {
+        sql: 'UPDATE jobs SET last_verified_at = NOW(), liveness_status = $1 WHERE id = $2',
+        params: [status, id],
+    };
+}
+
 // ─── Single URL Liveness Check ────────────────────────────────────────────────
 
 /**
@@ -551,10 +591,8 @@ export async function reverifyStaleJobs(
                         result.expired++;
                         log.info(`[Liveness] SOFT-CLOSED: id=${row.id} "${row.title}" @ "${row.company}" — ${liveness.reason}`);
                     } else {
-                        await query(
-                            `UPDATE jobs SET last_verified_at = NOW(), liveness_status = $1 WHERE id = $2`,
-                            [liveness.status, row.id]
-                        );
+                        const update = livenessUpdateStatement(liveness.status, liveness.reason, row.id);
+                        await query(update.sql, update.params);
                         if (liveness.status === 'bot_challenge') result.challenged++;
                         else if (liveness.status === 'uncertain') result.uncertain++;
                     }
