@@ -26,6 +26,7 @@
 import * as https from 'https';
 import * as http from 'http';
 import * as childProc from 'child_process';
+import { scrubbedEnv } from './redact.js';
 import { log } from 'crawlee';
 import type { HealthReport } from './healthCheck.js';
 import { redactText } from './redact.js';
@@ -197,6 +198,8 @@ async function sendEmail(severity: AlertSeverity, message: string, ctx: AlertCon
         const child = childProc.spawn('mail', ['-s', subject, ALERT_EMAIL], {
             stdio: ['pipe', 'ignore', 'ignore'],
             timeout: 10_000,
+            // W14: the mail client has no business seeing the crawler's keys.
+            env: scrubbedEnv(),
         });
 
         child.on('error', (err) => finish(err));

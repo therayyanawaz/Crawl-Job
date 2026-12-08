@@ -13,6 +13,7 @@
  */
 
 import { execFile } from 'node:child_process';
+import { scrubbedEnv } from '../utils/redact.js';
 import { resolve, relative } from 'node:path';
 import { promisify } from 'node:util';
 import type { Provider, ProviderEntry, Job } from './_types.js';
@@ -22,8 +23,17 @@ const execFileAsync = promisify(execFile);
 const ALLOWED_INTERPRETERS = new Set([
     'python3', 'python',
     'node', 'deno', 'bun',
-    'sh', 'bash',
 ]);
+
+/** Shells execute arbitrary syntax, so they require an explicit opt-in. */
+function shellAllowed(): boolean {
+    return process.env.ALLOW_LOCAL_SHELL === '1';
+}
+
+function interpreterAllowed(name: string): boolean {
+    if (name === 'sh' || name === 'bash') return shellAllowed();
+    return ALLOWED_INTERPRETERS.has(name);
+}
 
 const LOCAL_PARSER_TIMEOUT_MS = 30_000;
 const LOCAL_PARSER_MAX_BUFFER = 10 * 1024 * 1024; // 10MB
@@ -70,7 +80,7 @@ const provider: Provider = {
         } else if (typeof entry.script === 'string') {
             // Infer interpreter from script extension or entry config
             const interpreter = (entry.interpreter as string) || 'node';
-            if (!ALLOWED_INTERPRETERS.has(interpreter)) {
+            if (!interpreterAllowed(interpreter)) {
                 throw new Error(`Disallowed interpreter: ${interpreter}. Allowed: ${[...ALLOWED_INTERPRETERS].join(', ')}`);
             }
             command = interpreter;
@@ -80,7 +90,7 @@ const provider: Provider = {
         }
 
         // Ensure command is in the whitelist if it's an interpreter
-        if (!ALLOWED_INTERPRETERS.has(command)) {
+        if (!interpreterAllowed(command)) {
             // For non-interpreter commands, validate they resolve within the project root
             const resolved = resolve(projectRoot, command);
             const rel = relative(projectRoot, resolved);
@@ -104,7 +114,8 @@ const provider: Provider = {
                 cwd: projectRoot,
                 timeout: LOCAL_PARSER_TIMEOUT_MS,
                 maxBuffer: LOCAL_PARSER_MAX_BUFFER,
-                env: { ...process.env, PATH: process.env.PATH },
+                // W14: the child gets what it needs to run, never the API keys.
+                env: { ...scrubbedEnv(), PATH: process.env.PATH },
             });
 
             // Parse JSON output

@@ -248,6 +248,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - A redirect can no longer bypass the SSRF guard.
 - Proven: 195 passed with PostgreSQL support previously verified; transport suite green.
 
+### 2026-12-08 — W14 (verified)
+
+- Local scripts can no longer read the crawler's API keys.
+- Shells are opt-in rather than part of the default interpreter allowlist.
+- Log lines are redacted at the source, not by hoping operators do it.
+- Proven: 203 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

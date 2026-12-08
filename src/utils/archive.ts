@@ -53,6 +53,7 @@ import { log } from 'crawlee';
 import { validateRetentionDays } from './retention.js';
 
 const execFileAsync = promisify(execFile);
+import { scrubbedEnv } from './redact.js';
 import 'dotenv/config';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
@@ -250,7 +251,7 @@ export async function archiveOldDatasets(
                     '-C', DATASET_DIR,
                     ...shards.map((fp) => path.basename(fp)),
                 ],
-                { maxBuffer: 50 * 1024 * 1024 }   // 50 MB stdout buffer — safe for log lines
+                { maxBuffer: 50 * 1024 * 1024, env: scrubbedEnv() }   // 50 MB stdout buffer — safe for log lines
             );
         } catch (err: any) {
             log.error(`[Archive] tar.create failed for ${archivePath}: ${err.message}`);

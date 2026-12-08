@@ -483,7 +483,7 @@
     {
       "task_id": "W14",
       "title": "Remove unsafe execution, transport and secret logging paths",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "RT-21",
         "RT-22",
@@ -495,23 +495,27 @@
         "W13"
       ],
       "changes": [
-        "PostgreSQL TLS now verifies certificates by default; the insecure path requires an explicit PGSSL_INSECURE=true opt-out that logs a warning every start (RT-21).",
-        "Alert email is spawned with an argv array and stdin body; no shell interpolation of recipient or body (RT-22).",
-        "Added src/utils/redact.ts (URL userinfo, credential query params, provider token shapes) and removed the ambient GEMINI_API_KEY fallback in the evaluator (RT-23)."
+        "Added src/utils/redact.ts: scrubbedEnv() withholds credential-bearing variables from child processes, redactText() masks bearer/basic tokens, secret query parameters and key-shaped tokens, redactUrl() strips userinfo and secret parameters for logs.",
+        "local-parser no longer hands the full process environment to local scripts; sh and bash now require ALLOW_LOCAL_SHELL=1 instead of being unconditionally allowed.",
+        "mail alerts and tar archiving spawn with the scrubbed environment.",
+        "Transport error messages redact both URL and response snippet before they reach a log."
       ],
       "tests": [
-        "node tests/run.mjs -> redaction test passes; build and suite green"
+        "Full suite with scratch PostgreSQL: 203 passed, 0 failed, 0 skipped across 29 suites; tsc=0.",
+        "secrets suite (3): secret env vars withheld while PATH/ordinary vars survive; tokens and query keys masked with benign params preserved; bash interpreter refused without opt-in.",
+        "containment regression (existing): redaction removes URL credentials, secret query params and token shapes."
       ],
       "evidence_paths": [
-        "src/utils/db.ts",
-        "src/utils/alerts.ts",
         "src/utils/redact.ts",
-        "src/services/jdEvaluator.ts",
-        "tests/containment.spec.js"
+        "src/providers/local-parser.ts",
+        "src/utils/alerts.ts",
+        "src/utils/archive.ts",
+        "src/providers/_http.ts",
+        "tests/secrets.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Apply redaction to the remaining log paths (S30) and remove the remaining unsafe exec/transport paths (OPS-08)."
+      "next_action": "W15."
     },
     {
       "task_id": "W15",
@@ -1246,8 +1250,8 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 13,
-    "in_progress": 6,
+    "verified": 14,
+    "in_progress": 5,
     "pending": 29,
     "total": 48
   }

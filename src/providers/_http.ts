@@ -10,6 +10,7 @@
  */
 
 import { isPrivateHost } from '../utils/livenessChecker.js';
+import { redactText } from '../utils/redact.js';
 import type { ProviderContext } from './_types.js';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -104,7 +105,7 @@ export async function fetchWithTimeout(
 
             if (!response.ok) {
                 const snippet = await readCapped(response, 4096).catch(() => '');
-                throw new Error(`HTTP ${response.status} fetching ${url}: ${snippet.slice(0, 200)}`);
+                throw new Error(`HTTP ${response.status} fetching ${redactText(url)}: ${redactText(snippet.slice(0, 200))}`);
             }
 
             return response;
