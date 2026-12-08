@@ -1,14 +1,14 @@
 {
   "audit_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
-  "current_commit": "711d51b",
+  "current_commit": "b74283a",
   "persistence_mode": "postgres-canonical / crawlee-operational / single-process worker (docs/adr/0001)",
   "schema_version": "unversioned (additive ALTERs only; versioned migrations are W09)",
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 5,
-    "pending": 37,
-    "in_progress": 6,
+    "verified": 7,
+    "in_progress": 9,
+    "pending": 32,
     "total": 48
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
@@ -1187,7 +1187,7 @@
       "next_action": "Not started. Start only after the preceding package is verified."
     }
   ],
-  "merged_to_main_commit": "711d51b",
+  "merged_to_main_commit": "b74283a",
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
