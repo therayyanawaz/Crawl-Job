@@ -123,6 +123,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Added `src/domain/outcomes.ts` and `src/domain/jobSchema.ts` (zod).,- Batch validation keeps valid neighbours: a three-record fixture yields two,  accepted observations and one rejection naming the source id and field.,- Evidence is mandatory for hydration; an empty evidence map rejects the record.,- Impossible calendar dates are normalized to null instead of rolling over.,- Persistence outcomes are explicit; not yet used by `jobStore` (that is W10).
 
+
+## 2026-12-08 — W08: Design and implement conservative, source-aware identity
+
+- Added `src/domain/identity.ts`: exact source id, strong canonical URL, weak,  content key. Weak identities are never allowed to overwrite stored rows.,- URL canonicalization drops tracking parameters, fragments and case noise.,- Not yet wired into `dedup.ts`/`jobStore`; that is the next W08 step and part of,  the W10 ingestion contract.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
