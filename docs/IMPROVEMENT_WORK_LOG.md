@@ -143,6 +143,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Added a shared plan/execute module with an explicit preview mode distinction,,  per-item outcomes, failure gating and cross-store comparison.,- Maintenance now refuses unknown flags and a valueless `--days` with exit 2,,  and the full cycle will not delete archives after a failed archive phase.,- Archive/cleanup still build their own candidate lists; moving them onto,  `buildPlan` is the next step before W39 can be verified.
 
+
+## 2026-12-08 — W09: Add versioned, recoverable data migrations and temporal updates
+
+- Started a disposable PostgreSQL 16 container (`crawljob-pg-test`, 127.0.0.1:55432) and executed the migration runner against it.,- Fresh path proven: 2 pending (exit 3) → applied → no-op re-run → up to date (exit 0).,- Drift path proven: unknown applied migration id is refused with exit 2.,- Legacy path found a real defect: an old `jobs` table failed at 0002 because,  `source` was never added. 0001 now backfills every column the indexes use; the,  legacy rehearsal exits 0.,- Scratch databases: crawl_job_test, crawl_job_legacy (disposable, local only).
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

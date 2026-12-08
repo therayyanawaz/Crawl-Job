@@ -60,6 +60,17 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 const ALTER_COLUMNS = [
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform       TEXT DEFAULT 'unknown';`,
+    // Legacy tables predate these; indexes and later migrations depend on them.
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source         TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS company        TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS url            TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS title          TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS description    TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS salary         TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS job_type       TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS seniority      TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posted_date    TEXT;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS fingerprint    TEXT;`,
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform_job_id TEXT;`,
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS apply_url      TEXT;`,
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience     TEXT;`,

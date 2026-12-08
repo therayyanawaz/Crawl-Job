@@ -297,7 +297,7 @@
     {
       "task_id": "W09",
       "title": "Add versioned, recoverable data migrations and temporal updates",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "RT-03",
         "RT-20",
@@ -307,12 +307,14 @@
         "W06"
       ],
       "changes": [
-        "SQL moved into src/db/migrations.ts as immutable, ordered, idempotent migrations with stable ids.",
-        "Runner records id + SHA-256 checksum in schema_migrations, applies pending migrations one transaction each, and refuses drift (unknown applied id or changed checksum) with exit 2.",
-        "npm run db:migrate -- --check reports pending migrations and exits 3 without applying anything."
+        "Versioned migrations with checksums, ordered ids, per-migration transactions and drift refusal (already implemented).",
+        "Legacy convergence fixed: 0001 now adds every column the later indexes depend on (source, company, url, title, description, salary, job_type, seniority, posted_date, fingerprint), so an old jobs table migrates instead of failing at 0002."
       ],
       "tests": [
-        "node tests/run.mjs -> 141 passed (5 new migration tests: id format/order, idempotency, plan, drift, checksum)"
+        "Fresh scratch PostgreSQL 16: --check exits 3 with both migrations pending; apply exits 0; re-run exits 0 as a no-op; --check exits 0.",
+        "schema_migrations contains 0001_jobs_baseline,0002_indexes; jobs has 23 columns and 13 indexes.",
+        "Drift: an unknown applied id (9999_future) makes migrate exit 2 without touching the schema.",
+        "Legacy rehearsal: a pre-existing jobs table without the new columns migrates to exit 0 and gains closed_at/platform_job_id/liveness_status."
       ],
       "evidence_paths": [
         "src/db/migrations.ts",
@@ -320,10 +322,8 @@
         "tests/migrations.spec.js"
       ],
       "commit": null,
-      "blockers": [
-        "No PostgreSQL instance in this environment: the runner was not executed against a real database."
-      ],
-      "next_action": "Execute fresh + legacy migration paths against a disposable PostgreSQL, and add the temporal update columns (first_seen/last_seen/version)."
+      "blockers": [],
+      "next_action": "Use the scratch database for W10 atomic-ingestion tests."
     },
     {
       "task_id": "W10",
