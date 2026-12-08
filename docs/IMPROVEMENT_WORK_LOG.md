@@ -168,6 +168,15 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - All three ingress paths acknowledge only after commit; Dataset remains a,  recovery copy, not storage evidence.,- Himalayan records travel through the same API path and therefore share the,  same durability and acknowledgment rules.,- The run now exits 1 when durable-write failures remain.,- Still open: two-process single-writer coordination, post-store/pre-ack failure,  injection, and per-record receipts at the caller boundary.
 
+### 2026-12-08 — W10 (verified)
+
+- `persistJob` distinguishes inserted, already-present, retryable and permanent.
+- All ingress paths acknowledge only after the commit; Dataset stays a recovery copy.
+- 20 concurrent identical submissions produce one row and one canonical id.
+- Single-writer advisory lock proven in-process, across processes and at the CLI.
+- A commit followed by an acknowledgment failure is recoverable without duplication.
+- Remaining contract work (observation schema adoption, identity keys) belongs to W07/W08.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -61,6 +61,7 @@ import {
 } from './utils/rateLimitMonitor.js';
 import { pingDb, closeDb } from './utils/db.js';
 import { countJobsInDb, persistJob, isDurableOutcome } from './utils/jobStore.js';
+import { acquireSingleWriter } from './utils/runLock.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { runOrchestrator } from './orchestrator.js';
 import { initFileLogger, closeFileLogger, initJsonLogger, closeJsonLogger, logStructured } from './utils/fileLogger.js';
@@ -581,6 +582,23 @@ const maxConcurrency = hasPaidProxy
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function runCrawler() {
+    // Declared single-writer mode. A crash releases the session lock, so the
+    // next run is not stuck; a live second process is refused before it reads
+    // or writes anything.
+    let writerLock: Awaited<ReturnType<typeof acquireSingleWriter>> | null = null;
+    try {
+        writerLock = await acquireSingleWriter('crawl');
+    } catch (err: any) {
+        log.error(`[Main] ✗ Could not acquire the writer lock: ${err?.message ?? err}`);
+        process.exitCode = 3;
+        return;
+    }
+    if (!writerLock.acquired) {
+        log.error('[Main] ✗ Another crawl process holds the writer lock. Refusing to start (single-writer mode).');
+        process.exitCode = 3;
+        return;
+    }
+
     const ctx = createRunContext();
     initJsonLogger(ctx.runId);
     const enableIndeed = env.ENABLE_INDEED;
@@ -800,7 +818,8 @@ async function runCrawler() {
     const { jobsExtracted } = finalReport.snapshot;
     await sendCompletionAlert(jobsExtracted, Math.round((Date.now() - runStart) / 1000));
 
-    // Close DB pool
+    // Release the writer lock, then the pool.
+    await writerLock?.release();
     await closeDb();
 
     // Close file logger

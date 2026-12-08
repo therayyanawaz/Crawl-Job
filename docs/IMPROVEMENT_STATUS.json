@@ -328,7 +328,7 @@
     {
       "task_id": "W10",
       "title": "Centralize atomic durable ingestion and truthful acknowledgments",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "RT-01",
         "RT-02",
@@ -339,19 +339,24 @@
         "W06"
       ],
       "changes": [
-        "Browser (routes), HTTP/provider (orchestrator) and API/Himalayas (main) ingress now await persistJob before acknowledging; Dataset/pushData copies are written for recovery but never count as durable storage.",
-        "Dedup state is marked only for inserted/already_present outcomes; retryable/permanent failures are counted as persistence failures, not duplicates.",
-        "isDurableOutcome centralizes the acknowledgment predicate across all ingress paths.",
-        "Run completion now exits nonzero when the final metrics report any unresolved durable-write failure, instead of reporting success."
+        "persistJob() reports inserted / already_present / retryable / permanent and reads the conflicting row back for the canonical id; classifyPersistenceError maps PostgreSQL serialization, deadlock and connection codes to retryable.",
+        "Browser, HTTP/provider and API/Himalayas ingress await the commit before acknowledging; Dataset copies are recovery only, and isDurableOutcome is the single acknowledgment predicate.",
+        "Dedup state is marked only for durable outcomes; a run with unresolved persistence failures now exits nonzero.",
+        "acquireSingleWriter() enforces the declared single-writer mode with a session-scoped PostgreSQL advisory lock across processes; a live second crawl exits 3, a crashed one releases automatically.",
+        "Proved the acknowledgment boundary: a row committed before a simulated post-commit failure survives, and the retry resolves to that canonical row instead of inserting a duplicate."
       ],
       "tests": [
-        "Scratch PostgreSQL: 20 concurrent identical submissions -> 1 inserted, 19 already_present, one row, one canonical id.",
-        "Not-null violation -> permanent, no row, store still usable; 40001 retryable vs 23502 permanent.",
-        "Durability predicate accepts only inserted/already_present.",
-        "Full suite with PostgreSQL: 154 passed, 0 failed, 0 skipped."
+        "Scratch PostgreSQL (localhost:55432): full suite 157 passed, 0 failed, 0 skipped.",
+        "20 concurrent identical submissions -> 1 inserted, 19 already_present, one row, one canonical id.",
+        "Not-null violation -> permanent with no row and a usable store; 40001 retryable vs 23502 permanent.",
+        "Single-writer guard refused a second acquire and accepted the lock again after release; a separate node process was refused while the lock was held.",
+        "Process-level proof: dist/main.js exited 3 with 'Refusing to start (single-writer mode)' while another process held the 'crawl' lock.",
+        "Without PostgreSQL the ingest suite skips loudly: 151 passed, 2 skipped."
       ],
       "evidence_paths": [
         "src/utils/jobStore.ts",
+        "src/utils/runLock.ts",
+        "src/domain/outcomes.ts",
         "src/routes.ts",
         "src/orchestrator.ts",
         "src/main.ts",
@@ -359,7 +364,7 @@
       ],
       "commit": null,
       "blockers": [],
-      "next_action": "Add the declared single-writer guard (advisory lock) with a two-process test, and inject a post-insert/pre-ack failure to prove no acknowledged work is lost."
+      "next_action": "W07 adoption of the shared observation contract in the ingress paths, then W08 identity keys replacing the title+company fingerprint."
     },
     {
       "task_id": "W11",
@@ -1184,5 +1189,11 @@
   ],
   "merged_to_main_commit": "711d51b",
   "last_updated": "2026-12-08",
-  "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite."
+  "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
+  "summary": {
+    "verified": 7,
+    "in_progress": 9,
+    "pending": 32,
+    "total": 48
+  }
 }

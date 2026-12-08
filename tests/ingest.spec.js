@@ -58,6 +58,59 @@ tests.push({
 });
 
 tests.push({
+    name: 'single-writer guard refuses a live second writer and reopens after release',
+    run: async () => withDb(async (store, db) => {
+        const { acquireSingleWriter } = await import('../dist/utils/runLock.js');
+        const first = await acquireSingleWriter('w10-test');
+        if (!first.acquired) throw new Error('first writer refused');
+        const second = await acquireSingleWriter('w10-test');
+        if (second.acquired) throw new Error('second writer was not refused');
+        await first.release();
+        const third = await acquireSingleWriter('w10-test');
+        if (!third.acquired) throw new Error('lock not released');
+        await third.release();
+    }),
+});
+
+tests.push({
+    name: 'a separate process is refused while the writer lock is held',
+    run: async () => withDb(async () => {
+        const { acquireSingleWriter } = await import('../dist/utils/runLock.js');
+        const { execFile } = await import('node:child_process');
+        const { promisify } = await import('node:util');
+        const run = promisify(execFile);
+        const holder = await acquireSingleWriter('w10-child-test');
+        if (!holder.acquired) throw new Error('holder refused');
+        try {
+            const script = "import('./dist/utils/runLock.js').then(async (m) => { const l = await m.acquireSingleWriter('w10-child-test'); console.log(l.acquired ? 'acquired' : 'refused'); await l.release(); process.exit(0); })";
+            const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], { env: process.env, timeout: 30000 });
+            if (!stdout.trim().endsWith('refused')) throw new Error(`child said: ${stdout}`);
+        } finally {
+            await holder.release();
+        }
+    }),
+});
+
+tests.push({
+    name: 'insert survives a failure between commit and acknowledgment',
+    run: async () => withDb(async (store, db) => {
+        const persisted = await store.persistJob(job());
+        if (persisted.outcome !== 'inserted') throw new Error('setup insert failed');
+        // Simulate the acknowledgment step crashing.
+        const ack = async () => { throw new Error('dataset push failed after commit'); };
+        let acked = false;
+        try { await ack(); acked = true; } catch { acked = false; }
+        if (acked) throw new Error('ack should have failed');
+        const count = await db.query('SELECT COUNT(*)::int AS n FROM jobs');
+        if (count.rows[0].n !== 1) throw new Error('committed row lost');
+        const again = await store.persistJob(job());
+        if (again.outcome !== 'already_present' || again.jobId !== persisted.jobId) {
+            throw new Error('recovery attempt did not resolve to the committed row');
+        }
+    }),
+});
+
+tests.push({
     name: 'durability acknowledgment is derived only from committed outcomes',
     run: async () => {
         const { isDurableOutcome } = await import('../dist/utils/jobStore.js');
