@@ -184,6 +184,14 @@ production-only install      npm ci --omit=dev + preflight exit 0
 - Validator, loader and crawler share one normalization, proven by tests.
 - The company prefilter is gone rather than silently returning everything.
 
+### 2026-12-08 — W07 (verified)
+
+- One storage boundary now validates every ingress path against the shared contract.
+- Refusals are explicit, permanent and carry the failing field.
+- Honest limit recorded: contract fields without storage columns are not yet
+  enforced; closing that needs a migration, tracked as a blocker rather than
+  claimed as done.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

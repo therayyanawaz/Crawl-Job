@@ -16,6 +16,7 @@
 import { createHash } from 'crypto';
 import { query } from './db.js';
 import type { PersistenceResult } from '../domain/outcomes.js';
+import { decideIngestion } from '../domain/ingest.js';
 import { log } from 'crawlee';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -100,6 +101,14 @@ export function classifyPersistenceError(err: unknown): PersistenceResult {
  * - `retryable` / `permanent`: the write did not commit and must be reported.
  */
 export async function persistJob(job: StorableJob): Promise<PersistenceResult> {
+    // W07: the storage boundary. Nothing reaches the table without passing the
+    // shared contract, so every ingress path enforces the same rules.
+    const decision = decideIngestion(job as unknown as Record<string, unknown>);
+    if (!decision.accepted) {
+        log.warning(`[DB] refused "${String((job as any)?.title ?? '(untitled)')}": ${decision.reason}`);
+        return { outcome: decision.outcome, reason: decision.reason };
+    }
+
     const fingerprint = makeFingerprint(job);
 
     try {

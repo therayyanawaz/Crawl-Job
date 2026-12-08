@@ -236,7 +236,7 @@
     {
       "task_id": "W07",
       "title": "Define shared job, source, evaluation and persistence outcomes",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "S02",
         "S09",
@@ -249,23 +249,26 @@
         "W06"
       ],
       "changes": [
-        "Added src/domain/outcomes.ts: one SourceOutcome vocabulary and explicit PersistenceOutcome states (inserted/updated/already_present/retryable/permanent).",
-        "Added src/domain/jobSchema.ts: DiscoveryCandidate, HydratedObservation, CanonicalPosting and EvaluationOutcome schemas with explicit null-unknown semantics.",
-        "Hydrated vacancies require real description text and per-field evidence; a fetched link alone cannot pass.",
-        "Unparseable or impossible dates normalize to null per record (Feb 30 no longer rolls over); one bad record never hides its neighbours (partitionObservations returns accepted + rejected with reasons).",
-        "Descriptions are preserved verbatim instead of being trimmed or regenerated."
+        "Added src/domain/ingest.ts: decideIngestion() validates a scraper record against the storable subset of the shared contract and returns the reason for every refusal.",
+        "persistJob() now calls the boundary first, so browser, HTTP/provider and API/feed ingress all pass the same schema; an invalid record returns permanent with a field-level reason and never reaches the table.",
+        "Rejections are logged with the offending title and reason instead of being dropped silently or double-counted as duplicates."
       ],
       "tests": [
-        "node tests/run.mjs -> 132 passed (5 new domain tests: valid-invalid-valid partition, evidence requirement, per-record date normalization, identity/URL/description round trip, stub rejection)"
+        "node tests/run.mjs -> 164 passed, 0 failed, 5 skipped across 24 suites.",
+        "boundary suite (6 tests): valid record accepted; stub description refused with a description-citing reason; empty title, blank company and relative URL each refused and named; platform falls back to source; persistJob refuses three invalid shapes before storage; the deprecated path cannot return an id for an invalid record."
       ],
       "evidence_paths": [
-        "src/domain/outcomes.ts",
+        "src/domain/ingest.ts",
         "src/domain/jobSchema.ts",
-        "tests/domain.spec.js"
+        "src/domain/outcomes.ts",
+        "src/utils/jobStore.ts",
+        "tests/boundary.spec.js"
       ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Wire the contract into ingestion and persistence (W10) so stored rows are validated by the same schema; add URL/compensation/experience fixtures from real adapters."
+      "blockers": [
+        "Full observation contract fields (remote mode, structured compensation, evidence map, completeness) need a storage migration; only the columns the jobs table holds today are enforced at the boundary."
+      ],
+      "next_action": "W08: replace the title+company content fingerprint with source-aware identity keys."
     },
     {
       "task_id": "W08",
@@ -1194,8 +1197,8 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 8,
-    "in_progress": 8,
+    "verified": 9,
+    "in_progress": 7,
     "pending": 32,
     "total": 48
   }
