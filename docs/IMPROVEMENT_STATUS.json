@@ -233,7 +233,7 @@
     {
       "task_id": "W07",
       "title": "Define shared job, source, evaluation and persistence outcomes",
-      "status": "pending",
+      "status": "in_progress",
       "finding_ids": [
         "S02",
         "S09",
@@ -245,12 +245,24 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/domain/outcomes.ts: one SourceOutcome vocabulary and explicit PersistenceOutcome states (inserted/updated/already_present/retryable/permanent).",
+        "Added src/domain/jobSchema.ts: DiscoveryCandidate, HydratedObservation, CanonicalPosting and EvaluationOutcome schemas with explicit null-unknown semantics.",
+        "Hydrated vacancies require real description text and per-field evidence; a fetched link alone cannot pass.",
+        "Unparseable or impossible dates normalize to null per record (Feb 30 no longer rolls over); one bad record never hides its neighbours (partitionObservations returns accepted + rejected with reasons).",
+        "Descriptions are preserved verbatim instead of being trimmed or regenerated."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 132 passed (5 new domain tests: valid-invalid-valid partition, evidence requirement, per-record date normalization, identity/URL/description round trip, stub rejection)"
+      ],
+      "evidence_paths": [
+        "src/domain/outcomes.ts",
+        "src/domain/jobSchema.ts",
+        "tests/domain.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "Wire the contract into ingestion and persistence (W10) so stored rows are validated by the same schema; add URL/compensation/experience fixtures from real adapters."
     },
     {
       "task_id": "W08",
