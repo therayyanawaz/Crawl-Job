@@ -1,6 +1,6 @@
 {
   "audit_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
-  "current_commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+  "current_commit": "d47b380",
   "persistence_mode": "postgres-canonical / crawlee-operational / single-process worker (docs/adr/0001)",
   "schema_version": "unversioned (additive ALTERs only; versioned migrations are W09)",
   "task_id": "crawl-job-repair-2026-12",
@@ -1165,5 +1165,7 @@
       "blockers": [],
       "next_action": "Not started. Start only after the preceding package is verified."
     }
-  ]
+  ],
+  "merged_to_main_commit": "d47b380",
+  "last_updated": "2026-12-08"
 }

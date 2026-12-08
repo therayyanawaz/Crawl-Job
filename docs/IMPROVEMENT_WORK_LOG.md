@@ -148,6 +148,16 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Started a disposable PostgreSQL 16 container (`crawljob-pg-test`, 127.0.0.1:55432) and executed the migration runner against it.,- Fresh path proven: 2 pending (exit 3) → applied → no-op re-run → up to date (exit 0).,- Drift path proven: unknown applied migration id is refused with exit 2.,- Legacy path found a real defect: an old `jobs` table failed at 0002 because,  `source` was never added. 0001 now backfills every column the indexes use; the,  legacy rehearsal exits 0.,- Scratch databases: crawl_job_test, crawl_job_legacy (disposable, local only).
 
+## 2026-06-05 — Merge to main
+
+- Merged `repair/w01-w05-bootstrap-containment` into `main` as `d47b380`
+  (`--no-ff`), preserving one commit per work package.
+- Final gates on the merge candidate: `npm run build` exit 0,
+  `node tests/run.mjs` 150 passed / 0 failed / 0 skipped across 21 suites.
+- Migrations rehearsed against a disposable PostgreSQL 16 instance
+  (fresh, re-run, drift refusal, legacy convergence).
+- Status: W01–W05 and W09 verified; W06–W08, W14, W19, W21, W36, W39, W43
+  have merged work with recorded gaps; the remaining 33 packages are pending.
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
