@@ -14,6 +14,7 @@ import { readFileSync, existsSync, readdirSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { isDirectExecution } from './entrypoint.js';
+import { redactText } from './redact.js';
 
 interface DoctorCheck {
     name: string;
@@ -174,7 +175,9 @@ function printReport(report: DoctorReport): void {
     for (const check of report.checks) {
         const icon = check.status === 'pass' ? '✓' : check.status === 'warn' ? '⚠' : '✗';
         console.log(`  ${c(check.status, icon)} ${check.name}`);
-        console.log(`    ${c('dim', check.message)}`);
+        // Check messages can embed connection strings or proxy URLs; redact
+        // before they reach a terminal, a log file or a support ticket.
+        console.log(`    ${c('dim', redactText(check.message))}`);
     }
 
     console.log(`\n${c('bold', 'Summary:')}`);
@@ -193,13 +196,15 @@ async function main(): Promise<void> {
     const jsonOutput = args.includes('--json');
 
     const checks = await runChecks(strict);
+    // JSON output is pasted into issues and CI logs; redact it at the source.
+    const redactedChecks = checks.map((check) => ({ ...check, message: redactText(check.message) }));
     const report: DoctorReport = {
         timestamp: new Date().toISOString(),
         nodeVersion: process.version,
-        checks,
-        errors: checks.filter(c => c.status === 'fail').length,
-        warnings: checks.filter(c => c.status === 'warn').length,
-        passes: checks.filter(c => c.status === 'pass').length,
+        checks: redactedChecks,
+        errors: redactedChecks.filter(c => c.status === 'fail').length,
+        warnings: redactedChecks.filter(c => c.status === 'warn').length,
+        passes: redactedChecks.filter(c => c.status === 'pass').length,
     };
 
     if (jsonOutput) {
