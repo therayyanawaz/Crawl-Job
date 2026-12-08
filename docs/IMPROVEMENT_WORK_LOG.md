@@ -150,7 +150,7 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 ## 2026-06-05 — Merge to main
 
-- Merged `repair/w01-w05-bootstrap-containment` into `main` as `d47b380`
+- Merged `repair/w01-w05-bootstrap-containment` into `main` as `711d51b`
   (`--no-ff`), preserving one commit per work package.
 - Final gates on the merge candidate: `npm run build` exit 0,
   `node tests/run.mjs` 150 passed / 0 failed / 0 skipped across 21 suites.

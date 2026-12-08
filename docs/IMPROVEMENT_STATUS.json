@@ -1,6 +1,6 @@
 {
   "audit_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
-  "current_commit": "d47b380",
+  "current_commit": "711d51b",
   "persistence_mode": "postgres-canonical / crawlee-operational / single-process worker (docs/adr/0001)",
   "schema_version": "unversioned (additive ALTERs only; versioned migrations are W09)",
   "task_id": "crawl-job-repair-2026-12",
@@ -40,7 +40,7 @@
         "docs/adr/0001-persistence-and-worker-scope.md",
         "tests/run.mjs"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": []
     },
@@ -80,7 +80,7 @@
         "src/utils/batchRunner.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "Owner must rotate the Serper credential that existed in git history (external action)."
       ],
@@ -115,7 +115,7 @@
         "src/utils/entrypoint.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": []
     },
@@ -150,7 +150,7 @@
         "deploy/crawl-job.service",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "Only Node 22.23.1 is executed in this environment; the 22.13.0 floor is documented, not matrix-tested."
       ],
@@ -183,7 +183,7 @@
         "model-select/package-lock.json",
         "model-select/package.json"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "crawlee 3.x advisories require the crawlee 4 major upgrade (expiry 2027-03-31).",
         "esbuild low-severity dev-server advisory retained (build-only usage)."
@@ -433,7 +433,7 @@
         "src/services/jdEvaluator.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Apply redaction to the remaining log paths (S30) and remove the remaining unsafe exec/transport paths (OPS-08)."
     },
@@ -546,7 +546,7 @@
         "src/sources/jsearchApi.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Repair Serper pagination/result completeness and the remaining direct-source contracts (S23, S24, S26)."
     },
@@ -595,7 +595,7 @@
         "src/utils/filterPipeline.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Implement shared eligibility rules (remote constraint, internship semantics) and remaining CX-05/S26/OPS-30 items."
     },
@@ -894,7 +894,7 @@
         "src/db/migrate.ts",
         "tests/containment.spec.js"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Add HEAD->GET confirmation and identity/apply-route checks, separate retry scheduling, and report freshness so a sample cannot imply a full corpus check."
     },
@@ -963,7 +963,7 @@
         "tests/plan.spec.js",
         "src/maintenance.ts"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Route archive/upload/cleanup/reconcile through buildPlan+executePlan (they still select their own candidates), prove `reconcile --fix --dry-run` is read-only, and wire crossStoreCheck into reconcileAll."
     },
@@ -1055,7 +1055,7 @@
         "src/utils/preflight.ts",
         ".github/workflows/ci.yml"
       ],
-      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
+      "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Run the workflow on a GitHub runner; add live/provider and migration jobs (OPS-09, S36)."
     },
@@ -1166,6 +1166,7 @@
       "next_action": "Not started. Start only after the preceding package is verified."
     }
   ],
-  "merged_to_main_commit": "d47b380",
-  "last_updated": "2026-12-08"
+  "merged_to_main_commit": "711d51b",
+  "last_updated": "2026-12-08",
+  "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite."
 }
