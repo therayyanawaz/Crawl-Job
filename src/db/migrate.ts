@@ -2,132 +2,95 @@ import '../config/env.js'; // validate configuration before any command logic
 /**
  * src/db/migrate.ts
  *
- * Idempotent database migration for the crawl-job.
- * Schema aligned with STRATEGY.md § 8.
+ * Applies the versioned migrations in src/db/migrations.ts and records each
+ * one in `schema_migrations`. Re-running is a no-op; `--check` reports pending
+ * work without touching data (exit 3 = pending, exit 2 = drift).
  *
- * Run:  npm run db:migrate
- *
- * Uses CREATE TABLE IF NOT EXISTS / CREATE INDEX IF NOT EXISTS —
- * completely safe to run multiple times without data loss.
- * Also runs ALTER TABLE ADD COLUMN IF NOT EXISTS for new columns
- * so existing data is preserved when the schema grows.
+ * Run:  npm run db:migrate [-- --check]
  */
 
-import { query, closeDb, pingDb } from '../utils/db.js';
+import { pool, closeDb, pingDb } from '../utils/db.js';
 import { isDirectExecution } from '../utils/entrypoint.js';
-import 'dotenv/config';
+import { MIGRATIONS, planMigrations, migrationChecksum } from './migrations.js';
 
-// ─── Schema ─────────────────────────────────────────────────────────────────
-
-const CREATE_JOBS_TABLE = `
-CREATE TABLE IF NOT EXISTS jobs (
-    id             BIGSERIAL PRIMARY KEY,
-
-    -- Platform identity
-    platform       TEXT        NOT NULL DEFAULT 'unknown',
-    platform_job_id TEXT,                                      -- Platform's own ID (dedup helper)
-
-    -- Core identity
-    url            TEXT        NOT NULL,
-    apply_url      TEXT,                                        -- Direct application link
-    title          TEXT        NOT NULL,
-    company        TEXT        NOT NULL DEFAULT 'Unknown Company',
-    source         TEXT        NOT NULL DEFAULT 'unknown',      -- Legacy: same as platform for direct crawls
-
-    -- Human-readable details
-    location       TEXT,
-    description    TEXT        NOT NULL,
-    salary         TEXT,
-    job_type       TEXT,
-    experience     TEXT,                                        -- "0-2 years", "Fresher", "2-5 years"
-    seniority      TEXT,
-    posted_date    TEXT,
-
-    -- Collection metadata
-    source_tier    TEXT,                                        -- rss, jsearch, direct_crawl, headless, apify
-
-    -- Dedup fingerprint (SHA-256 hex of url+title+company)
-    fingerprint    TEXT        UNIQUE,
-
-    -- Liveness verification (set by livenessChecker.ts)
-    liveness_status TEXT,                                        -- 'live', 'expired', 'bot_challenge', 'rate_limited', 'unavailable', 'uncertain', or NULL
-    last_verified_at TIMESTAMPTZ,                                 -- When liveness was last checked
-
-    -- Closure is a soft state: rows are retained for history and can be reopened
-    closed_at       TIMESTAMPTZ,
-    closure_reason  TEXT,
-
-    -- Timestamps
-    scraped_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+const CREATE_MIGRATIONS_TABLE = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    id          TEXT PRIMARY KEY,
+    checksum    TEXT NOT NULL,
+    applied_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 `;
 
-// New columns added in this migration cycle — safe to re-run
-const ALTER_COLUMNS = [
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform       TEXT DEFAULT 'unknown';`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS platform_job_id TEXT;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS apply_url      TEXT;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS experience     TEXT;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source_tier    TEXT;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS liveness_status  TEXT;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS closed_at       TIMESTAMPTZ;`,
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS closure_reason  TEXT;`,
-];
+async function readApplied(): Promise<Map<string, string>> {
+    const result = await pool.query<{ id: string; checksum: string }>('SELECT id, checksum FROM schema_migrations');
+    return new Map(result.rows.map((row) => [row.id, row.checksum]));
+}
 
-const INDEXES = [
-    `CREATE INDEX IF NOT EXISTS idx_jobs_source         ON jobs(source);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_platform       ON jobs(platform);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_company        ON jobs(company);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at     ON jobs(scraped_at DESC);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_fingerprint    ON jobs(fingerprint);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_posted_date    ON jobs(posted_date DESC NULLS LAST);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_platform_date  ON jobs(platform, posted_date DESC);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_liveness       ON jobs(liveness_status);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_last_verified  ON jobs(last_verified_at NULLS FIRST);`,
-    `CREATE INDEX IF NOT EXISTS idx_jobs_closed_at       ON jobs(closed_at);`,
-    // Full-text search index on title + company
-    `CREATE INDEX IF NOT EXISTS idx_jobs_fts ON jobs
-     USING GIN(to_tsvector('english', coalesce(title,'') || ' ' || coalesce(company,'')));`,
-];
-
-// ─── Runner ─────────────────────────────────────────────────────────────────
-
-async function migrate(): Promise<void> {
-    console.log('[migrate] Checking database connectivity…');
-
-    const alive = await pingDb();
-    if (!alive) {
-        console.error('[migrate] ✗ Cannot reach PostgreSQL. Check PGHOST / PGUSER / PGPASSWORD / PGDATABASE in .env');
-        console.error('[migrate]   Current PGDATABASE:', process.env.PGDATABASE ?? 'crawl_job');
-        process.exit(1);
+export async function migrate(checkOnly = false): Promise<number> {
+    if (!(await pingDb())) {
+        console.error('[migrate] Cannot reach PostgreSQL. Check PG* variables or DATABASE_URL.');
+        return 1;
     }
-    console.log(`[migrate] ✓ Connected to "${process.env.PGDATABASE ?? 'crawl_job'}".`);
 
-    console.log('[migrate] Creating jobs table…');
-    await query(CREATE_JOBS_TABLE);
-    console.log('[migrate] ✓ jobs table ready.');
+    await pool.query(CREATE_MIGRATIONS_TABLE);
+    const applied = await readApplied();
+    const plan = planMigrations(applied.keys());
 
-    console.log('[migrate] Running ALTER TABLE for new columns…');
-    for (const alt of ALTER_COLUMNS) {
-        await query(alt);
+    if (plan.unknown.length > 0) {
+        console.error(`[migrate] Database has migrations this build does not know: ${plan.unknown.join(', ')}`);
+        console.error('[migrate] Refusing to continue; deploy the matching build or restore a backup.');
+        return 2;
     }
-    console.log(`[migrate] ✓ ${ALTER_COLUMNS.length} columns ensured.`);
 
-    console.log('[migrate] Creating indexes…');
-    for (const idx of INDEXES) {
-        await query(idx);
+    for (const [id, checksum] of applied) {
+        const migration = MIGRATIONS.find((m) => m.id === id);
+        if (migration && migrationChecksum(migration.sql) !== checksum) {
+            console.error(`[migrate] Migration ${id} changed after it was applied.`);
+            console.error('[migrate] Add a new migration instead of editing a shipped one.');
+            return 2;
+        }
     }
-    console.log(`[migrate] ✓ ${INDEXES.length} indexes in place.`);
 
+    if (plan.upToDate) {
+        console.log('[migrate] Schema is up to date.');
+        return 0;
+    }
+
+    if (checkOnly) {
+        console.log(`[migrate] ${plan.pending.length} migration(s) pending: ${plan.pending.map((m) => m.id).join(', ')}`);
+        return 3;
+    }
+
+    for (const migration of plan.pending) {
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await client.query(migration.sql);
+            await client.query(
+                'INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2)',
+                [migration.id, migrationChecksum(migration.sql)],
+            );
+            await client.query('COMMIT');
+            console.log(`[migrate] applied ${migration.id} — ${migration.description}`);
+        } catch (err) {
+            await client.query('ROLLBACK');
+            console.error(`[migrate] ${migration.id} failed: ${(err as Error).message}`);
+            return 1;
+        } finally {
+            client.release();
+        }
+    }
+
+    console.log('[migrate] Done.');
+    return 0;
+}
+
+async function main(): Promise<void> {
+    const code = await migrate(process.argv.includes('--check'));
     await closeDb();
-    console.log('[migrate] Done. Database is ready for the crawler.');
+    process.exitCode = code;
 }
 
 if (isDirectExecution(import.meta.url)) {
-    migrate().catch((err) => {
-        console.error('[migrate] Fatal error:', err.message);
-        process.exit(1);
-    });
+    main();
 }
