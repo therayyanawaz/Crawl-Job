@@ -361,8 +361,10 @@ tests.push({
         const { classifyLiveness } = await import('../dist/utils/livenessChecker.js');
         const base = { pageTitle: '', bodyText: '', pageUrl: 'https://example.com/jobs/1' };
         assertEqual(classifyLiveness({ ...base, statusCode: 429 }).status, 'rate_limited', '429 is rate limited');
-        assertEqual(classifyLiveness({ ...base, statusCode: 503 }).status, 'unavailable', '503 is temporary');
-        assertEqual(classifyLiveness({ ...base, statusCode: 504 }).status, 'unavailable', '5xx is temporary');
+        assertEqual(classifyLiveness({ ...base, statusCode: 503 }).status, 'uncertain', '503 is temporary, not closure');
+        assertEqual(classifyLiveness({ ...base, statusCode: 500 }).status, 'unavailable', '500 is a server failure');
+        assertEqual(classifyLiveness({ ...base, statusCode: 504 }).status, 'unavailable', '504 is a server failure');
+        assertEqual(classifyLiveness({ ...base, statusCode: 503, bodyText: 'captcha challenge' }).status, 'bot_challenge', '503 challenge is a block');
         assertEqual(classifyLiveness({ ...base, statusCode: 404 }).status, 'expired', '404 is expiry');
         assertEqual(classifyLiveness({ ...base, statusCode: 403 }).status, 'bot_challenge', '403 is a block');
     },

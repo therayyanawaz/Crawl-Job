@@ -316,6 +316,14 @@ export function classifyLiveness(params: {
         return { status: 'rate_limited', reason: 'HTTP 429 Too Many Requests', statusCode };
     }
     if (statusCode !== null && statusCode >= 500) {
+        // 503 is frequently a load-shedding/proxy response and says nothing about
+        // the posting; only treat it as unavailable when it is not a challenge.
+        if (statusCode === 503) {
+            if (BOT_CHALLENGE_PATTERNS.some((p) => p.test(combined))) {
+                return { status: 'bot_challenge', reason: 'HTTP 503 with anti-bot patterns', statusCode };
+            }
+            return { status: 'uncertain', reason: 'HTTP 503 Service Unavailable — temporary', statusCode };
+        }
         return { status: 'unavailable', reason: `HTTP ${statusCode} server error`, statusCode };
     }
 
@@ -344,13 +352,6 @@ export function classifyLiveness(params: {
             return { status: 'expired', reason: 'HTTP 403 with expired content patterns', statusCode };
         }
         return { status: 'bot_challenge', reason: 'HTTP 403 Forbidden — possibly blocked', statusCode };
-    }
-
-    if (statusCode === 503) {
-        if (BOT_CHALLENGE_PATTERNS.some((p) => p.test(combined))) {
-            return { status: 'bot_challenge', reason: 'HTTP 503 with anti-bot patterns', statusCode };
-        }
-        return { status: 'uncertain', reason: 'HTTP 503 Service Unavailable — temporary', statusCode };
     }
 
     // 3. Check body for bot challenge patterns
