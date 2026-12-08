@@ -29,7 +29,9 @@ import { createPlaywrightRouter } from 'crawlee';
 import { z } from 'zod';
 import { Selectors } from './config.js';
 import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { persistJob, isDurableOutcome } from './utils/jobStore.js';
+import { isDurableOutcome } from './utils/jobStore.js';
+import { persistWithRetry } from './utils/resilientPersist.js';
+import { recordFailure } from './utils/persistenceDeadLetter.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
 import {
@@ -114,13 +116,14 @@ async function saveJob(
         return;
     }
 
-    const persisted = await persistJob(clean as unknown as StorableJob);
+    const persisted = (await persistWithRetry(clean as unknown as StorableJob)).result;
     const durable = isDurableOutcome(persisted);
     if (durable) {
         recordJobStored();
         await markJobAsStored(clean);
     } else {
         recordJobPersistenceFailed();
+        recordFailure(clean as unknown as StorableJob, persisted, process.env.CRAWL_RUN_ID ?? 'unknown');
         log.error(`[Router] ✗ ${persisted.outcome} persistence for "${clean.title}": ${persisted.reason ?? ''}`);
     }
 

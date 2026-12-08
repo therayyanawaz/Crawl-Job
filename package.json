@@ -108,7 +108,8 @@
     "benchmark:large": "npm run build && node scripts/benchmark-runner.mjs --profile large",
     "testsprite": "npx @testsprite/testsprite-mcp@latest",
     "config": "node dist/config/show.js",
-    "config:json": "node dist/config/show.js --json"
+    "config:json": "node dist/config/show.js --json",
+    "replay-failures": "node scripts/replay-failures.mjs"
   },
   "keywords": [
     "crawl-job",

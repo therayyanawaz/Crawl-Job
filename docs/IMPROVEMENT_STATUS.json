@@ -381,7 +381,7 @@
     {
       "task_id": "W11",
       "title": "Implement bounded recovery, replay, retries and deadlines",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "RT-07",
         "RT-01",
@@ -391,12 +391,30 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/retry.ts: retryBounded() with a hard attempt ceiling, exponential delay cap, absolute deadline and an explicit exhausted flag; withDeadline() bounds a single hung operation.",
+        "Added src/utils/resilientPersist.ts: persistence retries only retryable outcomes, never permanent ones, and stops at the attempt budget or the run deadline (PERSIST_RETRY_ATTEMPTS/PERSIST_RETRY_BASE_MS).",
+        "All three persistence ingress points (main API loop, routes, orchestrator) now go through persistWithRetry.",
+        "Run deadline: CRAWL_DEADLINE_MS bounds the whole crawl; on expiry the run drains and exits 4 so 'stopped early' is distinguishable from success and from a crash.",
+        "Replay: a non-durable record is appended to storage/persistence-failures.jsonl (PERSIST_DEAD_LETTER override) with run id, outcome and reason; npm run replay-failures re-attempts each entry with the same budget and keeps only survivors, rewriting the file atomically."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 189 passed, 0 failed, 0 skipped across 26 suites; tsc=0.",
+        "retry suite (10): retry until success; attempt ceiling reported as exhausted; permanent never retried; passed deadline stops before the next attempt; attempts<1 runs once; withDeadline rejects a hung promise with DeadlineExceeded and leaves fast work untouched; persistWithRetry retries retryable then returns inserted; never retries permanent; dead-letter record/replay keeps only survivors; empty dead letter is a no-op."
+      ],
+      "evidence_paths": [
+        "src/utils/retry.ts",
+        "src/utils/resilientPersist.ts",
+        "src/utils/persistenceDeadLetter.ts",
+        "scripts/replay-failures.mjs",
+        "src/main.ts",
+        "src/routes.ts",
+        "src/orchestrator.ts",
+        "tests/retry.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "W12."
     },
     {
       "task_id": "W12",
@@ -1203,9 +1221,9 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 10,
+    "verified": 11,
     "in_progress": 6,
-    "pending": 32,
+    "pending": 31,
     "total": 48
   }
 }

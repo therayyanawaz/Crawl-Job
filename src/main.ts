@@ -60,7 +60,9 @@ import {
     exportReport,
 } from './utils/rateLimitMonitor.js';
 import { pingDb, closeDb } from './utils/db.js';
-import { countJobsInDb, persistJob, isDurableOutcome } from './utils/jobStore.js';
+import { countJobsInDb, isDurableOutcome } from './utils/jobStore.js';
+import { persistWithRetry } from './utils/resilientPersist.js';
+import { recordFailure } from './utils/persistenceDeadLetter.js';
 import { acquireSingleWriter } from './utils/runLock.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { runOrchestrator } from './orchestrator.js';
@@ -582,6 +584,11 @@ const maxConcurrency = hasPaidProxy
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function runCrawler() {
+    // W11: an optional hard deadline bounds the whole run. 0 disables it.
+    const deadlineMs = Number(process.env.CRAWL_DEADLINE_MS ?? 0);
+    const runDeadlineAt = Number.isFinite(deadlineMs) && deadlineMs > 0
+        ? Date.now() + deadlineMs
+        : Number.POSITIVE_INFINITY;
     // Declared single-writer mode. A crash releases the session lock, so the
     // next run is not stuck; a live second process is refused before it reads
     // or writes anything.
@@ -600,6 +607,7 @@ async function runCrawler() {
     }
 
     const ctx = createRunContext();
+    process.env.CRAWL_RUN_ID = ctx.runId;
     initJsonLogger(ctx.runId);
     const enableIndeed = env.ENABLE_INDEED;
     const enableLinkedin = env.ENABLE_LINKEDIN;
@@ -630,7 +638,7 @@ async function runCrawler() {
 
     // ── Termination Handling ──────────────────────────────────────────────────
     let isShuttingDown = false;
-    const shutdown = async (signal: string) => {
+    const shutdown = async (signal: string, exitCode = 0) => {
         if (isShuttingDown) return;
         isShuttingDown = true;
         log.info(`\n[Main] 🛑 Received ${signal}. Shutting down gracefully...`);
@@ -653,7 +661,7 @@ async function runCrawler() {
         });
         closeJsonLogger();
         closeFileLogger();
-        process.exit(0);
+        process.exit(exitCode);
     };
 
     process.on('SIGINT', () => shutdown('SIGINT (Ctrl+C)'));
@@ -674,6 +682,18 @@ async function runCrawler() {
             }
         });
         log.info('[Main] Press "q" to stop the crawler gracefully.');
+    }
+
+    // W11: the deadline is a wall clock, not a request count. When it fires the
+    // run drains what is in flight and exits 4, so "stopped early" is
+    // distinguishable from "finished" and from "crashed".
+    if (Number.isFinite(runDeadlineAt)) {
+        const remaining = Math.max(0, runDeadlineAt - Date.now());
+        const timer = setTimeout(() => {
+            log.warning(`[Main] ⏱ Run deadline reached (${deadlineMs} ms). Draining and exiting.`);
+            void shutdown('run deadline', 4);
+        }, remaining);
+        timer.unref();
     }
 
     // 0. Initialise subsystems
@@ -718,13 +738,14 @@ async function runCrawler() {
                 const { isDuplicate } = await isDuplicateJob(record);
                 if (!isDuplicate) {
                     try {
-                        const persisted = await persistJob(record as StorableJob);
+                        const persisted = (await persistWithRetry(record as StorableJob, { deadline: runDeadlineAt })).result;
                         if (isDurableOutcome(persisted)) {
                             await markJobAsStored(record);
                             recordJobStored();
                             apiJobsCount++;
                         } else {
                             recordJobPersistenceFailed();
+                            recordFailure(record as StorableJob, persisted, ctx.runId);
                             log.error(`[API] ✗ ${persisted.outcome} persistence for "${record.title ?? 'unknown'}": ${persisted.reason ?? ''}`);
                         }
                     } catch (err: any) {

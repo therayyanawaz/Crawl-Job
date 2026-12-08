@@ -26,7 +26,9 @@
 import { log, Dataset } from 'crawlee';
 import { z } from 'zod';
 import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { persistJob, isDurableOutcome } from './utils/jobStore.js';
+import { isDurableOutcome } from './utils/jobStore.js';
+import { persistWithRetry } from './utils/resilientPersist.js';
+import { recordFailure } from './utils/persistenceDeadLetter.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
 import { runJobsParallel } from './utils/jobBatchRunner.js';
@@ -110,7 +112,7 @@ async function saveJobFromSource(raw: RawJobListing, dataset: Dataset): Promise<
 
     // Acknowledge only after the durable write commits; the Dataset copy is a
     // recovery path, not evidence that the row was stored in PostgreSQL.
-    const persisted = await persistJob(clean as unknown as StorableJob);
+    const persisted = (await persistWithRetry(clean as unknown as StorableJob)).result;
     const durable = isDurableOutcome(persisted);
     if (durable) {
         recordJobStored();

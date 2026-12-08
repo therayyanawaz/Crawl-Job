@@ -228,6 +228,13 @@ to date; the same suite passes on Node 22.13.0.
 Remaining open and outside code control: the Serper credential in git history
 must be rotated by the owner (W02), and the crawlee 3.x advisories remain
 until the v4 major upgrade (W05, expiry 2027-03-31).
+### 2026-12-08 — W11 (verified)
+
+- Retries are bounded by attempts and by a wall-clock deadline; permanent failures are never retried.
+- A run deadline exists and exits 4 rather than pretending success.
+- Records that could not be stored durably are replayable via npm run replay-failures.
+- Proven: 189 passed, 0 failed, 0 skipped with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
