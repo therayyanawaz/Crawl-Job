@@ -62,6 +62,7 @@ import {
 import { pingDb, closeDb } from './utils/db.js';
 import { countJobsInDb, isDurableOutcome } from './utils/jobStore.js';
 import { persistWithRetry } from './utils/resilientPersist.js';
+import { createLifecycle, EXIT_CODES } from './utils/lifecycle.js';
 import { recordFailure } from './utils/persistenceDeadLetter.js';
 import { acquireSingleWriter } from './utils/runLock.js';
 import type { StorableJob } from './utils/jobStore.js';
@@ -637,35 +638,60 @@ async function runCrawler() {
     log.info(`Persistence   : queue concurrency ${getPersistConcurrency()}`);
 
     // ── Termination Handling ──────────────────────────────────────────────────
-    let isShuttingDown = false;
-    const shutdown = async (signal: string, exitCode = 0) => {
-        if (isShuttingDown) return;
-        isShuttingDown = true;
-        log.info(`\n[Main] 🛑 Received ${signal}. Shutting down gracefully...`);
-
-        try {
-            await drainPersistenceQueue();
-            cleanupDomainQueue();
-            logDedupSummary();
-            closeDedupStore();
-            closeMetrics();
-            await closeDb();
-            log.info('[Main] Cleanup complete. Exiting.');
-        } catch (err) {
-            console.error('[Main] Cleanup failed during shutdown:', err);
-        }
-        logStructured('info', 'Shutdown initiated', {
-            service: 'main',
-            event: 'shutdown',
-            signal,
+    // W12: one authoritative shutdown. Every trigger joins the same promise, so
+    // a second signal cannot call process.exit while the first is still draining.
+    let lifecycle: ReturnType<typeof createLifecycle> | null = null;
+    const getLifecycle = () => {
+        if (lifecycle) return lifecycle;
+        lifecycle = createLifecycle({
+            timeoutMs: Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 15000),
+            onStepStart: (name) => log.info(`[Shutdown] ${name}…`),
+            steps: [
+                { name: 'drain persistence queue', run: () => drainPersistenceQueue(), timeoutMs: 10000 },
+                { name: 'cleanup domain queue', run: () => cleanupDomainQueue() },
+                { name: 'flush dedup store', run: () => { logDedupSummary(); closeDedupStore(); } },
+                { name: 'close database', run: () => closeDb(), timeoutMs: 5000 },
+                {
+                    name: 'restore terminal',
+                    run: () => {
+                        if (process.stdin.isTTY && typeof process.stdin.setRawMode === 'function') {
+                            process.stdin.setRawMode(false);
+                        }
+                    },
+                },
+                {
+                    name: 'close loggers',
+                    run: () => {
+                        closeMetrics();
+                        logStructured('info', 'Shutdown complete', { service: 'main', event: 'shutdown' });
+                        closeJsonLogger();
+                        closeFileLogger();
+                    },
+                },
+            ],
         });
-        closeJsonLogger();
-        closeFileLogger();
-        process.exit(exitCode);
+        return lifecycle;
     };
 
-    process.on('SIGINT', () => shutdown('SIGINT (Ctrl+C)'));
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    const shutdown = (reason: Parameters<ReturnType<typeof createLifecycle>['shutdown']>[0]) => {
+        log.info('\n[Main] 🛑 ' + reason + '. Shutting down gracefully...');
+        const report = getLifecycle().shutdown(reason);
+        report.then((r) => {
+            if (r.failed.length) console.error('[Main] Shutdown step failures:', r.failed);
+            if (r.timedOut.length) console.error('[Main] Shutdown steps abandoned after timeout:', r.timedOut);
+        });
+        return report;
+    };
+
+    process.on('SIGINT', () => {
+        // A second Ctrl+C is an explicit "stop now", not another drain.
+        if (getLifecycle().isShuttingDown()) process.exit(EXIT_CODES.SIGINT);
+        void shutdown('SIGINT');
+    });
+    process.on('SIGTERM', () => {
+        if (getLifecycle().isShuttingDown()) process.exit(EXIT_CODES.SIGTERM);
+        void shutdown('SIGTERM');
+    });
 
     // Optional: terminate with 'q' key if running in a TTY
     if (process.stdin.isTTY) {
@@ -674,11 +700,11 @@ async function runCrawler() {
         process.stdin.setEncoding('utf-8');
         process.stdin.on('data', (key: string) => {
             if (key === 'q' || key === 'Q') {
-                shutdown('manual trigger (q key)');
+                void shutdown('manual');
             }
             // Preserve Ctrl+C functionality in raw mode
             if (key === '\u0003') {
-                shutdown('SIGINT (Ctrl+C)');
+                void shutdown('SIGINT');
             }
         });
         log.info('[Main] Press "q" to stop the crawler gracefully.');
@@ -691,7 +717,7 @@ async function runCrawler() {
         const remaining = Math.max(0, runDeadlineAt - Date.now());
         const timer = setTimeout(() => {
             log.warning(`[Main] ⏱ Run deadline reached (${deadlineMs} ms). Draining and exiting.`);
-            void shutdown('run deadline', 4);
+            void shutdown('deadline');
         }, remaining);
         timer.unref();
     }

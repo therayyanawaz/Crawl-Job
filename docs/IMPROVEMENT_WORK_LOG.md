@@ -235,6 +235,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Records that could not be stored durably are replayable via npm run replay-failures.
 - Proven: 189 passed, 0 failed, 0 skipped with PostgreSQL.
 
+### 2026-12-08 — W12 (verified)
+
+- Shutdown is one promise: repeated triggers join it and it exits exactly once.
+- A stuck database pool or drain cannot prevent the exit.
+- Exit codes now distinguish interrupt, termination, deadline, fatal and completion.
+- Proven: 194 passed, 0 failed, 0 skipped with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -419,7 +419,7 @@
     {
       "task_id": "W12",
       "title": "Make shutdown and task lifecycle deterministic",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "RT-08",
         "RT-12",
@@ -428,12 +428,25 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/lifecycle.ts: createLifecycle() owns one authoritative shutdown promise; steps run in order, a failing step is recorded without skipping the rest, and each step plus the whole sequence is bounded by a timeout.",
+        "main.ts signal handling replaced: SIGINT/SIGTERM/q/deadline all join the same shutdown; a second Ctrl+C forces exit instead of racing the first cleanup.",
+        "Shutdown now exits with conventional codes: SIGINT 130, SIGTERM 143, deadline 4, fatal 1, manual/completed 0 (was always 0).",
+        "Terminal raw mode is restored on shutdown, and the death of a step no longer leaves the process hanging on an open pool.",
+        "pid-level guards: the old boolean flag that allowed process.exit during an in-flight drain is gone."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 194 passed, 0 failed, 0 skipped across 27 suites; tsc=0.",
+        "lifecycle suite (5): ordered steps with exit last; a second shutdown joins the first and exits once; a throwing step is recorded and later steps still run; a hung step is abandoned at its timeout, marked forced, and later steps still run; exit-code table matches the documented mapping."
+      ],
+      "evidence_paths": [
+        "src/utils/lifecycle.ts",
+        "src/main.ts",
+        "tests/lifecycle.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "W13."
     },
     {
       "task_id": "W13",
@@ -1221,9 +1234,9 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 11,
+    "verified": 12,
     "in_progress": 6,
-    "pending": 31,
+    "pending": 30,
     "total": 48
   }
 }
