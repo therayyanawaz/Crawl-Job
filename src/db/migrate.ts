@@ -13,6 +13,7 @@
  */
 
 import { query, closeDb, pingDb } from '../utils/db.js';
+import { isDirectExecution } from '../utils/entrypoint.js';
 import 'dotenv/config';
 
 // ─── Schema ─────────────────────────────────────────────────────────────────
@@ -48,8 +49,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     fingerprint    TEXT        UNIQUE,
 
     -- Liveness verification (set by livenessChecker.ts)
-    liveness_status TEXT,                                        -- 'live', 'expired', 'bot_challenge', 'uncertain', or NULL
+    liveness_status TEXT,                                        -- 'live', 'expired', 'bot_challenge', 'rate_limited', 'unavailable', 'uncertain', or NULL
     last_verified_at TIMESTAMPTZ,                                 -- When liveness was last checked
+
+    -- Closure is a soft state: rows are retained for history and can be reopened
+    closed_at       TIMESTAMPTZ,
+    closure_reason  TEXT,
 
     -- Timestamps
     scraped_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -66,6 +71,8 @@ const ALTER_COLUMNS = [
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS source_tier    TEXT;`,
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS liveness_status  TEXT;`,
     `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS closed_at       TIMESTAMPTZ;`,
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS closure_reason  TEXT;`,
 ];
 
 const INDEXES = [
@@ -78,6 +85,7 @@ const INDEXES = [
     `CREATE INDEX IF NOT EXISTS idx_jobs_platform_date  ON jobs(platform, posted_date DESC);`,
     `CREATE INDEX IF NOT EXISTS idx_jobs_liveness       ON jobs(liveness_status);`,
     `CREATE INDEX IF NOT EXISTS idx_jobs_last_verified  ON jobs(last_verified_at NULLS FIRST);`,
+    `CREATE INDEX IF NOT EXISTS idx_jobs_closed_at       ON jobs(closed_at);`,
     // Full-text search index on title + company
     `CREATE INDEX IF NOT EXISTS idx_jobs_fts ON jobs
      USING GIN(to_tsvector('english', coalesce(title,'') || ' ' || coalesce(company,'')));`,
@@ -116,7 +124,9 @@ async function migrate(): Promise<void> {
     console.log('[migrate] Done. Database is ready for the crawler.');
 }
 
-migrate().catch((err) => {
-    console.error('[migrate] Fatal error:', err.message);
-    process.exit(1);
-});
+if (isDirectExecution(import.meta.url)) {
+    migrate().catch((err) => {
+        console.error('[migrate] Fatal error:', err.message);
+        process.exit(1);
+    });
+}

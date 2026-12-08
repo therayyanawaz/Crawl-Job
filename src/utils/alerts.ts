@@ -176,12 +176,14 @@ async function sendEmail(severity: AlertSeverity, message: string, ctx: AlertCon
     const subject = `[crawl-job] ${severity.toUpperCase()} Alert`;
     const body = formatMessage(severity, message, ctx);
 
-    // Use `mail` command — available on most Linux servers (requires postfix/ssmtp/msmtp).
-    // If not available, install: sudo apt install mailutils
-    const cmd = `echo "${body.replace(/"/g, '\\"')}" | mail -s "${subject}" "${ALERT_EMAIL}"`;
-
+    // `mail` is invoked directly with an argv array — never through a shell, so a
+    // message body or recipient can never become shell syntax.
+    // Requires postfix/ssmtp/msmtp (Debian/Ubuntu: sudo apt install mailutils).
     return new Promise((resolve) => {
-        childProc.exec(cmd, { timeout: 10_000 }, (err) => {
+        let settled = false;
+        const finish = (err?: Error) => {
+            if (settled) return;
+            settled = true;
             if (err) {
                 log.warning(`[Alerts] Email send failed: ${err.message}`);
             } else {
@@ -189,7 +191,22 @@ async function sendEmail(severity: AlertSeverity, message: string, ctx: AlertCon
                 log.info(`[Alerts] Email alert sent to ${ALERT_EMAIL} (${severity}).`);
             }
             resolve(); // Never reject — alert failure must not crash the crawler
+        };
+
+        const child = childProc.spawn('mail', ['-s', subject, ALERT_EMAIL], {
+            stdio: ['pipe', 'ignore', 'ignore'],
+            timeout: 10_000,
         });
+
+        child.on('error', (err) => finish(err));
+        child.on('close', (code) => {
+            if (code === 0) finish();
+            else finish(new Error(`mail exited with status ${code ?? 'signal'}`));
+        });
+
+        // Ignore EPIPE when the mailer exits before consuming the body.
+        child.stdin.on('error', () => { /* reported via close/error */ });
+        child.stdin.end(body);
     });
 }
 

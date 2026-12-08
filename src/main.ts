@@ -80,6 +80,7 @@ import {
 } from './utils/persistenceQueue.js';
 import { decideHeadlessLaunch } from './utils/headlessDecision.js';
 import 'dotenv/config';
+import { isDirectExecution } from './utils/entrypoint.js';
 import { env } from './config/env.js';
 
 // ─── Global tracker: how many jobs came from APIs (for health check) ──────────
@@ -801,7 +802,8 @@ async function runCrawler() {
     log.info('Crawler pipeline completed.');
 }
 
-runCrawler().catch(async (err) => {
+if (isDirectExecution(import.meta.url)) {
+    runCrawler().catch(async (err) => {
     console.error('[FATAL]', err);
     try {
         await drainPersistenceQueue();
@@ -812,4 +814,5 @@ runCrawler().catch(async (err) => {
     closeJsonLogger();
     closeFileLogger();
     process.exit(1);
-});
+    });
+}

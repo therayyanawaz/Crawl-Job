@@ -18,9 +18,21 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
     const maxResults = query.maxResults ?? MAX_RESULTS_FALLBACK;
     const location = query.location ?? 'India';
 
-    // The user provided the key directly in the request. Usually we use .env, 
-    // but we'll fall back to the provided one if env is not set.
-    const apiKey = process.env.SERPER_API_KEY || '03a6a5832aa7008001fd5dbaff3de09eea0d4ac2';
+    // Credentials come from configuration only. There is deliberately no
+    // embedded/bundled fallback key: a missing key must disable the source
+    // instead of silently spending somebody else's quota.
+    const apiKey = (process.env.SERPER_API_KEY ?? '').trim();
+    if (!apiKey) {
+        log.warning('[SerperAPI] SERPER_API_KEY is not set — source disabled (no request sent)');
+        return {
+            source: SOURCE_NAME,
+            tier: 'TIER_1',
+            jobs: [],
+            durationMs: Date.now() - start,
+            error: 'misconfigured: SERPER_API_KEY not set',
+            status: 'misconfigured',
+        };
+    }
 
     log.info(`[SerperAPI] Fetching Google structure for "${query.keywords}" in "${location}"`);
 
@@ -78,12 +90,14 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
             }
         }
 
-        log.info(`[SerperAPI] ✓ Complete: ${allJobs.length} results collected`);
+        const jobs = allJobs.slice(0, maxResults);
+        log.info(`[SerperAPI] ✓ Complete: ${jobs.length} results collected`);
         return {
             source: SOURCE_NAME,
             tier: 'TIER_1',
-            jobs: allJobs.slice(0, maxResults),
+            jobs,
             durationMs: Date.now() - start,
+            status: jobs.length > 0 ? 'completed' : 'completed_empty',
         };
 
     } catch (err: any) {
@@ -96,6 +110,7 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
             jobs: [],
             durationMs: Date.now() - start,
             error: err.message,
+            status: 'failed',
         };
     }
 }

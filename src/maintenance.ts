@@ -32,22 +32,42 @@
 
 import 'dotenv/config';
 import { archiveOldDatasets, listArchives } from './utils/archive.js';
-import { cleanupArchives, printStorageUsage } from './utils/cleanup.js';
+import { cleanupArchives, printStorageUsage, validateRetentionDays, InvalidRetentionError } from './utils/cleanup.js';
 import { uploadAllPendingArchives } from './utils/cloudUpload.js';
 import { reverifyStaleJobs, printLivenessReport } from './utils/livenessChecker.js';
 import { generateMonitorReport, printMonitorReport } from './utils/reportGenerator.js';
 import { reconcileAll } from './utils/reconcilePipeline.js';
 import { log } from 'crawlee';
+import { isDirectExecution } from './utils/entrypoint.js';
 
 // ─── Argument Parsing ─────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
 const command = args[0] ?? '--help';
 const dryRun = args.includes('--dry-run') || args.includes('--preview');
-const daysArg = (() => {
+const daysArgRaw = (() => {
     const i = args.indexOf('--days');
-    return i !== -1 && args[i + 1] ? Number(args[i + 1]) : null;
+    return i !== -1 ? (args[i + 1] ?? '') : null;
 })();
+
+/**
+ * Resolves a `--days` argument or an environment default, validating it before
+ * any command runs. An invalid value must fail the command, never be coerced
+ * into a destructive default.
+ */
+function resolveDays(label: string, envName: string, fallback: number): number {
+    const raw = daysArgRaw ?? process.env[envName] ?? String(fallback);
+    try {
+        return validateRetentionDays(raw, label);
+    } catch (err) {
+        if (err instanceof InvalidRetentionError) {
+            console.error(`[Maintenance] ✗ ${err.message}`);
+            console.error(`[Maintenance] Refusing to continue: ${label} must be an explicit, valid value.`);
+            process.exit(2);
+        }
+        throw err;
+    }
+}
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
@@ -56,18 +76,26 @@ async function main(): Promise<void> {
         // ── archive ─────────────────────────────────────────────────────────
         case '--archive':
         case 'archive': {
-            const days = daysArg ?? Number(process.env.ARCHIVE_AFTER_DAYS ?? 7);
+            const days = resolveDays('archive days', 'ARCHIVE_AFTER_DAYS', 7);
             log.info(`[Maintenance] Command: archive (days=${days}, dryRun=${dryRun})`);
-            await archiveOldDatasets(days, dryRun);
+            const archiveResult = await archiveOldDatasets(days, dryRun);
+            if ((archiveResult.errors ?? 0) > 0) {
+                log.error(`[Maintenance] ✗ archive finished with ${archiveResult.errors} error(s)`);
+                process.exitCode = 1;
+            }
             break;
         }
 
         // ── cleanup ─────────────────────────────────────────────────────────
         case '--cleanup':
         case 'cleanup': {
-            const days = daysArg ?? Number(process.env.DELETE_AFTER_DAYS ?? 90);
+            const days = resolveDays('cleanup retention days', 'DELETE_AFTER_DAYS', 90);
             log.info(`[Maintenance] Command: cleanup (days=${days}, dryRun=${dryRun})`);
-            await cleanupArchives(days, dryRun);
+            const cleanupResult = await cleanupArchives(days, dryRun);
+            if (cleanupResult.errors > 0) {
+                log.error(`[Maintenance] ✗ cleanup finished with ${cleanupResult.errors} error(s)`);
+                process.exitCode = 1;
+            }
             break;
         }
 
@@ -83,12 +111,16 @@ async function main(): Promise<void> {
         case '--liveness':
         case 'liveness': {
             log.info(`[Maintenance] Command: liveness (dryRun=${dryRun})`);
-            await reverifyStaleJobs(
-                daysArg ?? 14,   // olderThanDays
+            const livenessResult = await reverifyStaleJobs(
+                resolveDays('liveness age threshold', 'LIVENESS_AFTER_DAYS', 14),
                 50,              // batchSize
                 5,               // concurrency
                 dryRun
             );
+            if (livenessResult.errors > 0) {
+                log.warning(`[Maintenance] ⚠ liveness finished with ${livenessResult.errors} error(s)`);
+                process.exitCode = 1;
+            }
             break;
         }
 
@@ -124,7 +156,11 @@ async function main(): Promise<void> {
         // ── reconcile ──────────────────────────────────────────────────────
         case '--reconcile':
         case 'reconcile': {
-            const fixMode = args.includes('--fix');
+            // --dry-run always wins over --fix: preview must never write.
+            const fixMode = args.includes('--fix') && !dryRun;
+            if (args.includes('--fix') && dryRun) {
+                log.info('[Maintenance] --fix ignored because --dry-run was supplied.');
+            }
             log.info(`[Maintenance] Command: reconcile (fixMode=${fixMode})`);
             const reReport = await reconcileAll(fixMode);
             const jsonOutput = args.includes('--json');
@@ -146,8 +182,8 @@ async function main(): Promise<void> {
         // ── maintenance (full cycle) ─────────────────────────────────────────
         case '--maintenance':
         case 'maintenance': {
-            const archiveDays = daysArg ?? Number(process.env.ARCHIVE_AFTER_DAYS ?? 7);
-            const deleteDays = Number(process.env.DELETE_AFTER_DAYS ?? 90);
+            const archiveDays = resolveDays('archive days', 'ARCHIVE_AFTER_DAYS', 7);
+            const deleteDays = resolveDays('cleanup retention days', 'DELETE_AFTER_DAYS', 90);
             log.info(`[Maintenance] Full maintenance cycle (dry=${dryRun})`);
 
             // 1. Archive old hot data → warm storage
@@ -162,6 +198,7 @@ async function main(): Promise<void> {
             // 3. Clean up expired archives
             log.info('── Phase 3: Cleanup expired local archives');
             const cleanupResult = await cleanupArchives(deleteDays, dryRun);
+            if (cleanupResult.errors > 0) process.exitCode = 1;
 
             // 4. Final status report
             log.info('── Final storage status:');
@@ -221,7 +258,11 @@ Examples:
     }
 }
 
-main().catch((err) => {
-    log.error(`[Maintenance] Fatal error: ${err}`);
-    process.exit(1);
-});
+export { main as maintenanceMain };
+
+if (isDirectExecution(import.meta.url)) {
+    main().catch((err) => {
+        log.error(`[Maintenance] Fatal error: ${err}`);
+        process.exit(1);
+    });
+}

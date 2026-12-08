@@ -534,7 +534,8 @@ async function callGemini(
 ): Promise<string> {
     const baseUrl = config.baseUrl.replace(/\/+$/, '');
     const model = encodeURIComponent(config.modelName);
-    const apiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
+    // The provider's own resolved credential only — no ambient fallback.
+    const apiKey = config.apiKey ?? '';
     if (!apiKey) throw new Error('Gemini API key missing — set GEMINI_API_KEY in .env');
 
     const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -615,6 +616,9 @@ export async function evaluateJobDescription(
 
     // Load LLM config
     const config = loadLLMConfig();
+    if (config.configError) {
+        throw new Error(`LLM configuration is unusable: ${config.configError}`);
+    }
     const effectiveModelName = options.modelName || config.modelId;
 
     // Override model if specified

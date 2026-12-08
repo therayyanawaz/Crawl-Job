@@ -26,24 +26,57 @@ const { Pool } = pkg;
 
 const connectionString = process.env.DATABASE_URL;
 
+/**
+ * TLS for PostgreSQL.
+ *
+ * Peer verification is ON by default. Turning it off requires the explicit,
+ * documented `PGSSL_INSECURE=true` opt-out (some self-signed managed instances),
+ * which logs a warning every time the pool is constructed. Neither `sslmode=require`
+ * nor `PGSSL=true` silently disables certificate checks.
+ */
+export function buildPgSsl(
+    pgsslEnabled: boolean,
+    insecure: boolean
+): false | { rejectUnauthorized: boolean } {
+    if (!pgsslEnabled) return false;
+    return { rejectUnauthorized: !insecure };
+}
+
+const sslWanted = process.env.PGSSL === 'true'
+    || Boolean(connectionString && /[?&]sslmode=(require|verify-ca|verify-full)/.test(connectionString));
+const sslInsecure = process.env.PGSSL_INSECURE === 'true';
+
+if (sslWanted && sslInsecure) {
+    console.warn(
+        '[DB] ⚠  PGSSL_INSECURE=true disables PostgreSQL TLS peer verification. ' +
+        'Use it only for a trusted, self-signed server.'
+    );
+}
+
+const ssl = buildPgSsl(sslWanted, sslInsecure);
+
+/** Reads a positive integer pool setting, falling back on invalid input. */
+function positiveInt(raw: string | undefined, fallback: number): number {
+    const value = raw === undefined ? NaN : Number(raw);
+    return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
 const poolConfig: ConstructorParameters<typeof Pool>[0] = connectionString
     ? {
         connectionString,
-        ssl: connectionString.includes('sslmode=require') || process.env.PGSSL === 'true'
-            ? { rejectUnauthorized: false }
-            : undefined,
-        max: Number(process.env.PG_POOL_MAX ?? 10),
+        ssl: ssl || undefined,
+        max: positiveInt(process.env.PG_POOL_MAX, 10),
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 5_000,
     }
     : {
         host: process.env.PGHOST ?? 'localhost',
-        port: Number(process.env.PGPORT ?? 5432),
+        port: positiveInt(process.env.PGPORT, 5432),
         user: process.env.PGUSER,
         password: process.env.PGPASSWORD,
         database: process.env.PGDATABASE ?? 'crawl_job',
-        ssl: process.env.PGSSL === 'true' ? { rejectUnauthorized: false } : undefined,
-        max: Number(process.env.PG_POOL_MAX ?? 10),
+        ssl: ssl || undefined,
+        max: positiveInt(process.env.PG_POOL_MAX, 10),
         idleTimeoutMillis: 30_000,
         connectionTimeoutMillis: 5_000,
     };

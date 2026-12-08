@@ -1,48 +1,58 @@
 # syntax=docker/dockerfile:1
-FROM node:22-slim AS builder
+#
+# Two-stage build. The runtime image contains only production dependencies,
+# compiled JavaScript and a Chromium build that Playwright can launch as the
+# non-root "node" user. It installs no TypeScript toolchain.
+#
+# Build:  docker build -t crawl-job .
+# Run:    docker run --rm --env-file .env -v "$PWD/storage:/app/storage" crawl-job
+#
+# There is no HTTP server in this process (see docs/adr/0001), so the image
+# declares no EXPOSE and the container healthcheck is the preflight probe.
+
+ARG NODE_VERSION=22.23.1
+
+# ─── Build stage ─────────────────────────────────────────────────────────────
+FROM node:${NODE_VERSION}-slim AS builder
 
 WORKDIR /app
 
-# Install build dependencies
+# Native modules (pg is pure JS, but keep the toolchain for optional deps).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
+# Dev dependencies are required here because tsc is a dev dependency.
 RUN npm ci --ignore-scripts
 
-# Copy source
 COPY tsconfig.json ./
 COPY src/ ./src/
-
-# TypeScript compilation
 RUN npx tsc
 
-# ─── Runtime Stage ────────────────────────────────────────────────────────────
-FROM node:22-slim AS runtime
+# ─── Runtime stage ───────────────────────────────────────────────────────────
+FROM node:${NODE_VERSION}-slim AS runtime
+
+ENV NODE_ENV=production \
+    CRAWLEE_LOG_LEVEL=INFO \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 WORKDIR /app
 
-# Install Playwright and runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
-    libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 \
-    libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 \
+COPY package.json package-lock.json ./
+# Production dependencies only, then the browser build (as root, into a shared
+# path) so the non-root runtime user can launch it.
+RUN npm ci --omit=dev --ignore-scripts \
+    && npx playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Chromium for Playwright
-RUN npx playwright install chromium --with-deps
-
-# Copy built artifacts from builder
 COPY --from=builder /app/dist/ ./dist/
-COPY --from=builder /app/node_modules/ ./node_modules/
-COPY package.json ./
 
-# Default env
-ENV NODE_ENV=production
-ENV CRAWLEE_LOG_LEVEL=INFO
+# The official Node images already provide the unprivileged "node" user.
+RUN mkdir -p /app/storage && chown -R node:node /app /ms-playwright
+USER node
 
-EXPOSE 8080
+# Fail the build early if the image cannot boot (no network or DB contacted).
+RUN node dist/utils/preflight.js
 
-# Use the compiled output
 ENTRYPOINT ["node", "dist/main.js"]

@@ -27,6 +27,9 @@ const API_BASE = `https://${API_HOST}`;
 
 // ─── API Key Management ──────────────────────────────────────────────────────
 
+/** Default cooldown before a throttled key may be tried again (1 hour). */
+const DEFAULT_KEY_COOLDOWN_MS = 60 * 60 * 1000;
+
 function getApiKeys(): string[] {
     const keys: string[] = [];
 
@@ -41,36 +44,54 @@ function getApiKeys(): string[] {
         .filter(Boolean);
     keys.push(...extras);
 
-    return keys;
+    // Dedupe: the same credential configured twice must not be retried twice.
+    return [...new Set(keys)];
 }
 
-let currentKeyIndex = 0;
-let exhaustedKeys = new Set<number>();
+function keyCooldownMs(): number {
+    const raw = Number(process.env.JSEARCH_KEY_COOLDOWN_MS);
+    return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_KEY_COOLDOWN_MS;
+}
 
-function getNextKey(): string | null {
-    const keys = getApiKeys();
-    if (keys.length === 0) return null;
+/**
+ * Per-key cooldown state, keyed by an opaque identifier so a key value is never
+ * logged. The state survives for the process lifetime and is *not* cleared when
+ * all keys are throttled — clearing it is exactly what caused an exhausted key
+ * to be retried in a tight loop.
+ */
+const keyCooldowns = new Map<string, number>();
 
-    // Try all keys starting from current index
-    for (let i = 0; i < keys.length; i++) {
-        const idx = (currentKeyIndex + i) % keys.length;
-        if (!exhaustedKeys.has(idx)) {
-            currentKeyIndex = idx;
-            return keys[idx];
-        }
+/** Stable, non-reversible identifier for log messages. */
+function keyId(key: string): string {
+    let hash = 0;
+    for (let i = 0; i < key.length; i++) {
+        hash = (hash * 31 + key.charCodeAt(i)) | 0;
     }
-
-    // All keys exhausted — reset and try primary
-    log.warning('[JSearch] All API keys exhausted. Resetting rotation.');
-    exhaustedKeys.clear();
-    currentKeyIndex = 0;
-    return keys[0] ?? null;
+    return `k${(hash >>> 0).toString(16).slice(0, 6)}`;
 }
 
-function markKeyExhausted(): void {
-    exhaustedKeys.add(currentKeyIndex);
-    currentKeyIndex = (currentKeyIndex + 1) % getApiKeys().length;
-    log.warning(`[JSearch] Key #${currentKeyIndex} marked exhausted. Rotating to next.`);
+/** Returns the next key that is not in cooldown, or null when none is usable. */
+function acquireKey(): string | null {
+    const now = Date.now();
+    for (const key of getApiKeys()) {
+        const until = keyCooldowns.get(keyId(key)) ?? 0;
+        if (until <= now) return key;
+    }
+    return null;
+}
+
+function coolDownKey(key: string, reason: string): void {
+    keyCooldowns.set(keyId(key), Date.now() + keyCooldownMs());
+    log.warning(
+        `[JSearch] Key ${keyId(key)} throttled (${reason}); cooling down for ` +
+        `${Math.round(keyCooldownMs() / 1000)}s.`
+    );
+}
+
+interface ApiCallOutcome {
+    data: JSearchResponse | null;
+    status: 'completed' | 'rate_limited' | 'blocked' | 'misconfigured' | 'failed';
+    error?: string;
 }
 
 // ─── API Caller ───────────────────────────────────────────────────────────────
@@ -104,64 +125,82 @@ async function callJSearchApi(
     endpoint: string,
     params: Record<string, string>,
     retries = 2
-): Promise<JSearchResponse | null> {
-    const apiKey = getNextKey();
-    if (!apiKey) {
+): Promise<ApiCallOutcome> {
+    if (getApiKeys().length === 0) {
         log.error('[JSearch] No API key configured. Set JSEARCH_API_KEY in .env');
-        return null;
+        return { data: null, status: 'misconfigured', error: 'JSEARCH_API_KEY not set' };
     }
 
     const url = `${API_BASE}/${endpoint}?${new URLSearchParams(params).toString()}`;
+    let lastError = 'all configured JSearch keys are cooling down';
 
     for (let attempt = 1; attempt <= retries; attempt++) {
+        // A key is chosen for *this* request only; a throttled key is never
+        // sent again before its cooldown expires.
+        const apiKey = acquireKey();
+        if (!apiKey) {
+            log.warning('[JSearch] No usable API key (all cooling down) — not sending a request.');
+            return { data: null, status: 'rate_limited', error: lastError };
+        }
+
         try {
-            log.debug(`[JSearch] API call attempt ${attempt}/${retries}: ${endpoint}`);
+            log.debug(`[JSearch] API call attempt ${attempt}/${retries}: ${endpoint} (key ${keyId(apiKey)})`);
 
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 15_000);
 
-            const response = await fetch(url, {
-                headers: {
-                    'x-rapidapi-key': apiKey,
-                    'x-rapidapi-host': API_HOST,
-                },
-                signal: controller.signal,
-            });
-
-            clearTimeout(timer);
-
-            if (response.status === 429) {
-                log.warning(`[JSearch] Rate limited (429) on key: ${apiKey.slice(0, 6)}... Rotating.`);
-                markKeyExhausted();
-                const nextKey = getNextKey();
-                if (nextKey && nextKey !== apiKey) {
-                    continue;
+            let response: Response;
+            try {
+                response = await fetch(url, {
+                    headers: {
+                        'x-rapidapi-key': apiKey,
+                        'x-rapidapi-host': API_HOST,
+                    },
+                    signal: controller.signal,
+                });
+                // The body is consumed before the deadline is cleared.
+                if (response.status === 429) {
+                    await response.body?.cancel().catch(() => {});
                 }
-                return null;
+            } finally {
+                clearTimeout(timer);
             }
 
-            if (response.status === 403) {
-                log.warning(`[JSearch] Forbidden (403) on key: ${apiKey.slice(0, 6)}... Rotating.`);
-                markKeyExhausted();
-                return null;
+            if (response.status === 429) {
+                coolDownKey(apiKey, 'HTTP 429');
+                lastError = 'rate limited (429)';
+                continue; // next attempt acquires a different key, if any
+            }
+
+            if (response.status === 401 || response.status === 403) {
+                coolDownKey(apiKey, `HTTP ${response.status}`);
+                lastError = `access denied (${response.status})`;
+                continue;
             }
 
             if (!response.ok) {
                 const body = await response.text().catch(() => '');
                 log.warning(`[JSearch] HTTP ${response.status}: ${body.slice(0, 200)}`);
+                lastError = `HTTP ${response.status}`;
                 if (attempt < retries) await new Promise(r => setTimeout(r, 2000 * attempt));
                 continue;
             }
 
-            return await response.json() as JSearchResponse;
+            return { data: await response.json() as JSearchResponse, status: 'completed' };
 
         } catch (err: any) {
+            lastError = err.message;
             log.warning(`[JSearch] Attempt ${attempt} error: ${err.message}`);
             if (attempt < retries) await new Promise(r => setTimeout(r, 2000 * attempt));
         }
     }
 
-    return null;
+    const rateLimited = lastError.includes('429') || lastError.includes('cooling');
+    return {
+        data: null,
+        status: rateLimited ? 'rate_limited' : 'failed',
+        error: lastError,
+    };
 }
 
 // ─── Response Mapper ──────────────────────────────────────────────────────────
@@ -171,10 +210,12 @@ function mapJSearchJob(job: JSearchJob): RawJobListing {
     const location = job.job_is_remote ? 'Remote' : locationParts.join(', ') || undefined;
 
     let salary: string | undefined;
+    // An unknown currency stays unknown: no invented ₹ default.
+    const currency = job.job_salary_currency?.trim() || '';
     if (job.job_min_salary && job.job_max_salary) {
-        salary = `${job.job_salary_currency ?? '₹'}${job.job_min_salary}-${job.job_max_salary}/${job.job_salary_period ?? 'year'}`;
+        salary = `${currency} ${job.job_min_salary}-${job.job_max_salary}/${job.job_salary_period ?? 'year'}`.trim();
     } else if (job.job_min_salary) {
-        salary = `${job.job_salary_currency ?? '₹'}${job.job_min_salary}+/${job.job_salary_period ?? 'year'}`;
+        salary = `${currency} ${job.job_min_salary}+/${job.job_salary_period ?? 'year'}`.trim();
     }
 
     return {
@@ -187,6 +228,9 @@ function mapJSearchJob(job: JSearchJob): RawJobListing {
         jobType: job.job_employment_type ?? undefined,
         postedDate: job.job_posted_at_datetime_utc ?? undefined,
         source: SOURCE_NAME,
+        // Upstream identity was previously dropped, which forced URL-based dedup
+        // and lost the same requisition across rotating apply links.
+        platformJobId: job.job_id || undefined,
     };
 }
 
@@ -194,7 +238,12 @@ function mapJSearchJob(job: JSearchJob): RawJobListing {
 
 export async function fetchJSearchJobs(query: SearchQuery): Promise<SourceResult> {
     const start = Date.now();
-    const maxResults = query.maxResults ?? 50;
+    // A malformed or non-positive limit must not become "NaN pages" in the request.
+    const requested = Number(query.maxResults);
+    const maxResults = Number.isFinite(requested) && requested > 0
+        ? Math.min(Math.floor(requested), 100)
+        : 50;
+    const numPages = Math.max(1, Math.min(Math.ceil(maxResults / 10), 10));
 
     log.info(`[JSearch] Starting API fetch: "${query.keywords}" in "${query.location ?? 'India'}"`);
 
@@ -204,24 +253,25 @@ export async function fetchJSearchJobs(query: SearchQuery): Promise<SourceResult
                 ? `${query.keywords} in ${query.location}`
                 : query.keywords,
             page: '1',
-            num_pages: String(Math.ceil(maxResults / 10)),
+            num_pages: String(numPages),
             date_posted: 'week',  // Recent jobs only
             country: 'in',
         };
 
-        const response = await callJSearchApi('search', params);
+        const outcome = await callJSearchApi('search', params);
 
-        if (!response || !response.data) {
+        if (!outcome.data?.data) {
             return {
                 source: SOURCE_NAME,
                 tier: 'TIER_0',
                 jobs: [],
                 durationMs: Date.now() - start,
-                error: 'No data returned from JSearch API',
+                error: outcome.error ?? 'No data returned from JSearch API',
+                status: outcome.status,
             };
         }
 
-        const jobs = response.data.map(mapJSearchJob).filter(j => j.title && j.url);
+        const jobs = outcome.data.data.map(mapJSearchJob).filter(j => j.title && j.url);
 
         log.info(`[JSearch] ✓ Complete: ${jobs.length} jobs fetched via API`);
         return {
@@ -229,6 +279,7 @@ export async function fetchJSearchJobs(query: SearchQuery): Promise<SourceResult
             tier: 'TIER_0',
             jobs: jobs.slice(0, maxResults),
             durationMs: Date.now() - start,
+            status: jobs.length > 0 ? 'completed' : 'completed_empty',
         };
 
     } catch (err: any) {
@@ -239,15 +290,18 @@ export async function fetchJSearchJobs(query: SearchQuery): Promise<SourceResult
             jobs: [],
             durationMs: Date.now() - start,
             error: err.message,
+            status: 'failed',
         };
     }
 }
 
 /**
- * Reset exhausted keys — call at the start of each daily run.
+ * Resets key cooldowns — call at the start of each daily run.
+ *
+ * Deliberately explicit: cooldowns must not reset themselves, otherwise an
+ * exhausted key is retried forever.
  */
 export function resetJSearchKeyRotation(): void {
-    exhaustedKeys.clear();
-    currentKeyIndex = 0;
+    keyCooldowns.clear();
     log.info('[JSearch] API key rotation reset.');
 }
