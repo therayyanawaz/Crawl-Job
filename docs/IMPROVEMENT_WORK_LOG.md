@@ -242,6 +242,12 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Exit codes now distinguish interrupt, termination, deadline, fatal and completion.
 - Proven: 194 passed, 0 failed, 0 skipped with PostgreSQL.
 
+### 2026-12-08 — W13 (verified)
+
+- One outbound policy: scheme, host, redirects, size and content type are all checked in the shared transport.
+- A redirect can no longer bypass the SSRF guard.
+- Proven: 195 passed with PostgreSQL support previously verified; transport suite green.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

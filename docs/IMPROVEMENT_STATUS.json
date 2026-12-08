@@ -451,7 +451,7 @@
     {
       "task_id": "W13",
       "title": "Establish safe shared outbound transport and trust boundaries",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S11",
         "S12",
@@ -461,12 +461,24 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "fetchWithTimeout now validates the target (http/https only, public host only) and follows redirects manually, re-validating every hop, refusing HTTPS→HTTP downgrades and capping the chain (default 3).",
+        "Responses are read through readCapped() with a 5 MB ceiling; an oversized body is an error rather than a silent truncation, so quotas and parsers cannot be fed unbounded input.",
+        "fetchJson requires a JSON content type instead of parsing whatever arrives, preventing an HTML error page from being interpreted as provider data."
+      ],
+      "tests": [
+        "Full suite: 195 passed, 0 failed, 5 skipped across 28 suites; tsc=0.",
+        "transport suite (6): non-HTTP schemes and private hosts refused; oversized body rejected and small body intact; redirect to private refused while public redirect followed; HTTPS downgrade refused; redirect chain bounded; HTML refused by fetchJson."
+      ],
+      "evidence_paths": [
+        "src/providers/_http.ts",
+        "tests/transport.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Providers that legitimately need >3 hops or non-JSON payloads must opt in explicitly; none were found to."
+      ],
+      "next_action": "W14."
     },
     {
       "task_id": "W14",
@@ -1234,9 +1246,9 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 12,
+    "verified": 13,
     "in_progress": 6,
-    "pending": 30,
+    "pending": 29,
     "total": 48
   }
 }
