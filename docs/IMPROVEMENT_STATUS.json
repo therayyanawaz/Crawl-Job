@@ -879,12 +879,15 @@
         "W10"
       ],
       "changes": [
-        "429 and 5xx are classified as rate_limited/unavailable and can never close a record.",
+        "429 and 5xx are classified as rate_limited/unavailable and can never close a record; 503 is now correctly 'uncertain' (the previous >=500 branch made the dedicated 503 handling unreachable) and a 503 carrying challenge markers is bot_challenge.",
         "Expiry is a soft close: liveness_status/closed_at/closure_reason, no DELETE FROM jobs.",
+        "livenessUpdateStatement makes persistence assertable: a later live observation reopens the row (closed_at = NULL, closure_reason = NULL); transient verdicts never touch the closure columns.",
         "Migration adds closed_at and closure_reason plus an index."
       ],
       "tests": [
-        "node tests/run.mjs -> liveness classification and no-DELETE tests pass"
+        "node tests/run.mjs -> liveness classification tests pass (429/503/500/504/404/403)",
+        "node tests/run.mjs -> reopen/transient test: live clears closure, expiry keeps the first closed_at, transient statuses never write closure",
+        "node tests/run.mjs -> no-DELETE source scan passes"
       ],
       "evidence_paths": [
         "src/utils/livenessChecker.ts",
@@ -893,7 +896,7 @@
       ],
       "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Add evidence scoring, re-verification scheduling and reopen semantics (OPS-31, OPS-33, RT-03)."
+      "next_action": "Add HEAD->GET confirmation and identity/apply-route checks, separate retry scheduling, and report freshness so a sample cannot imply a full corpus check."
     },
     {
       "task_id": "W37",

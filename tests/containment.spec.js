@@ -353,6 +353,28 @@ tests.push({
     },
 });
 
+tests.push({
+    name: 'a live re-observation reopens a soft-closed job and transient verdicts never touch closure',
+    run: async () => {
+        const { livenessUpdateStatement } = await import('../dist/utils/livenessChecker.js');
+
+        const reopened = livenessUpdateStatement('live', 'apply button', 7);
+        assert(reopened.sql.includes('closed_at = NULL'), 'live update must clear closed_at');
+        assert(reopened.sql.includes('closure_reason = NULL'), 'live update must clear the reason');
+        assertEqual(reopened.params[0], 7, 'live update keys on the row id');
+
+        const closed = livenessUpdateStatement('expired', 'x'.repeat(900), 9);
+        assert(closed.sql.includes('COALESCE(closed_at, NOW())'), 'expiry must not overwrite the first closure time');
+        assertEqual(String(closed.params[0]).length, 500, 'reason is bounded');
+
+        for (const status of ['rate_limited', 'unavailable', 'bot_challenge', 'uncertain']) {
+            const transient = livenessUpdateStatement(status, 'temp', 3);
+            assert(!transient.sql.includes('closed_at'), `${status} must not touch closed_at`);
+            assert(!transient.sql.includes('closure_reason'), `${status} must not touch closure_reason`);
+        }
+    },
+});
+
 // ─── 9b. Liveness and batch safety ───────────────────────────────────────────
 
 tests.push({

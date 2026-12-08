@@ -133,6 +133,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Migrations are now versioned rows with checksums instead of a single,  unconditional script; a changed shipped migration and an unknown applied id,  both stop the runner.,- `--check` prints pending work and exits 3, so CI can gate deployment.,- Not executed against PostgreSQL here; the next session must rehearse fresh and,  legacy databases on disposable infrastructure.
 
+
+## 2026-12-08 — W36: Implement evidence-based, non-destructive liveness
+
+- Fixed the unreachable 503 branch (was reported as a permanent server failure;,  now uncertain, or bot_challenge when the body contains a challenge).,- Added `livenessUpdateStatement` and wired the non-expiry path through it, so a,  posting seen live again is reopened instead of staying closed.,- Asserted that transient verdicts never write `closed_at`/`closure_reason`.,- Still open: HEAD404+GET200 confirmation flow, identity/apply-route comparison,,  retry scheduling and report freshness.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
