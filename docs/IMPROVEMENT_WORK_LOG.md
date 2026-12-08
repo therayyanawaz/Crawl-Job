@@ -192,6 +192,14 @@ production-only install      npm ci --omit=dev + preflight exit 0
   enforced; closing that needs a migration, tracked as a blocker rather than
   claimed as done.
 
+### 2026-12-08 — W08 (verified)
+
+- The storage key is the source-aware identity; the content hash is gone from the write path.
+- Retitled relists, tracking parameters and host/slash variants no longer duplicate.
+- Weak content matches are explicitly refused as merges.
+- Proven against a real database: 176 passed, 0 failed, 0 skipped.
+- Known limit recorded: the in-memory dedup store still uses its own fingerprints.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

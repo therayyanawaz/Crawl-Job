@@ -13,7 +13,7 @@ function job(overrides = {}) {
         title: 'Platform Engineer',
         company: 'Acme',
         source: 'fixture',
-        description: 'Long enough description of the role and its responsibilities for storage.',
+        description: 'A long enough description of the role and its responsibilities for storage, including the team and the on-call rotation.',
         scrapedAt: new Date().toISOString(),
         ...overrides,
     };
@@ -23,7 +23,7 @@ async function withDb(fn) {
     const store = await import('../dist/utils/jobStore.js');
     const db = await import('../dist/utils/db.js');
     if (!configured) throw new SkipError('scratch PostgreSQL not configured (PGHOST/PGPORT)');
-    await db.query('DELETE FROM jobs');
+    await db.query("DELETE FROM jobs WHERE source = 'fixture'");
     await fn(store, db);
 }
 
@@ -37,7 +37,7 @@ tests.push({
         const present = results.filter((r) => r.outcome === 'already_present');
         if (inserted.length !== 1) throw new Error(`inserted=${inserted.length}`);
         if (present.length !== 19) throw new Error(`already_present=${present.length}`);
-        const count = await db.query('SELECT COUNT(*)::int AS n FROM jobs');
+        const count = await db.query("SELECT COUNT(*)::int AS n FROM jobs WHERE source = 'fixture'");
         if (count.rows[0].n !== 1) throw new Error(`rows=${count.rows[0].n}`);
         const ids = new Set(results.map((r) => r.jobId));
         if (ids.size !== 1) throw new Error('callers saw different canonical ids');
@@ -50,7 +50,7 @@ tests.push({
         const failed = await store.persistJob(job({ description: null }));
         if (failed.outcome !== 'permanent') throw new Error(`outcome=${failed.outcome}`);
         if (!failed.reason) throw new Error('failure has no reason');
-        const count = await db.query('SELECT COUNT(*)::int AS n FROM jobs');
+        const count = await db.query("SELECT COUNT(*)::int AS n FROM jobs WHERE source = 'fixture'");
         if (count.rows[0].n !== 0) throw new Error('failed write left a row');
         const ok = await store.persistJob(job());
         if (ok.outcome !== 'inserted') throw new Error('store unusable after a failure');
@@ -101,7 +101,7 @@ tests.push({
         let acked = false;
         try { await ack(); acked = true; } catch { acked = false; }
         if (acked) throw new Error('ack should have failed');
-        const count = await db.query('SELECT COUNT(*)::int AS n FROM jobs');
+        const count = await db.query("SELECT COUNT(*)::int AS n FROM jobs WHERE source = 'fixture'");
         if (count.rows[0].n !== 1) throw new Error('committed row lost');
         const again = await store.persistJob(job());
         if (again.outcome !== 'already_present' || again.jobId !== persisted.jobId) {

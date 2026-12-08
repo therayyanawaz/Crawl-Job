@@ -7,16 +7,19 @@
  *
  * Design
  * ──────
- * • Uses INSERT … ON CONFLICT (fingerprint) DO NOTHING so duplicate jobs
- *   (same URL + title + company) are silently skipped at the DB level.
- * • All DB failures are caught and logged — they never throw.
- * • The fingerprint is a SHA-256 hex of "<url>||<title>||<company>".
+ * • Uses INSERT … ON CONFLICT (fingerprint) DO NOTHING so a vacancy already
+ *   stored is recognised instead of duplicated.
+ * • Writes never throw: they return a truthful PersistenceResult.
+ * • The fingerprint is a SHA-256 of the source-aware identity key
+ *   (platform job id > canonical URL > content), so retitled relists do not
+ *   become second rows.
  */
 
 import { createHash } from 'crypto';
 import { query } from './db.js';
 import type { PersistenceResult } from '../domain/outcomes.js';
 import { decideIngestion } from '../domain/ingest.js';
+import { identityForRecord } from '../domain/identity.js';
 import { log } from 'crawlee';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -47,9 +50,16 @@ export interface StorableJob {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+/**
+ * W08 — the storage key is the source-aware identity, not a content hash.
+ *
+ * The old key included the title, so a relisted vacancy with a corrected title
+ * became a second row. The identity prefers the platform's own id, then the
+ * canonical URL, and only falls back to content when neither exists.
+ */
 function makeFingerprint(job: StorableJob): string {
     return createHash('sha256')
-        .update(`${job.url}||${job.title}||${job.company}`)
+        .update(identityForRecord(job).key)
         .digest('hex');
 }
 
@@ -156,43 +166,10 @@ export async function persistJob(job: StorableJob): Promise<PersistenceResult> {
  * @deprecated Use `persistJob`, which distinguishes duplicates from failures.
  */
 export async function saveJobToDb(job: StorableJob): Promise<number | null> {
-    const fingerprint = makeFingerprint(job);
-
-    try {
-        const result = await query<{ id: number }>(INSERT_SQL, [
-            job.url,
-            job.title,
-            job.company,
-            job.source ?? job.platform ?? 'unknown',
-            job.location ?? null,
-            job.description,
-            job.salary ?? null,
-            job.jobType ?? null,
-            job.experience ?? null,
-            job.seniority ?? null,
-            job.postedDate ?? null,
-            job.platform ?? job.source ?? 'unknown',
-            job.platformJobId ?? null,
-            job.applyUrl ?? null,
-            job.sourceTier ?? null,
-            fingerprint,
-            job.scrapedAt,
-        ]);
-
-        if (result.rowCount && result.rowCount > 0) {
-            const id = result.rows[0]?.id;
-            log.debug(`[DB] Inserted job id=${id}: "${job.title}" @ "${job.company}" [${job.platform ?? job.source}]`);
-            return id ?? null;
-        }
-
-        // ON CONFLICT DO NOTHING → rowCount === 0 → duplicate
-        log.debug(`[DB] Skipped duplicate: "${job.title}" @ "${job.company}"`);
-        return null;
-
-    } catch (err: any) {
-        log.error(`[DB] Insert failed for "${job.title}": ${err.message}`);
-        return null;
-    }
+    // Delegates to the boundary-enforcing path so the legacy signature cannot
+    // bypass validation or report an unvalidated write as stored.
+    const result = await persistJob(job);
+    return typeof result.jobId === 'number' ? result.jobId : null;
 }
 
 /**

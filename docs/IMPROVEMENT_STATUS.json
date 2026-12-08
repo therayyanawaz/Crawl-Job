@@ -273,7 +273,7 @@
     {
       "task_id": "W08",
       "title": "Design and implement conservative, source-aware identity",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "RT-04",
         "RT-05",
@@ -284,21 +284,28 @@
         "W06"
       ],
       "changes": [
-        "Added src/domain/identity.ts with a trust order: source namespace+id (exact) > canonical URL (strong) > title+company+location content key (weak).",
-        "canonicalizeUrl strips tracking parameters, fragments and trailing slashes and rejects non-http schemes.",
-        "A content match is explicitly not merge-safe: isMergeSafe only allows exact/strong basis.",
-        "Company normalization removes legal suffixes so 'Acme Ltd' and 'Acme' agree, while different companies never collide."
+        "identityForRecord() and isSameVacancy() adapt raw ingress records to buildIdentity, so identity is computed the same way in dedup checks and storage.",
+        "storage key (jobs.fingerprint) is now sha256(identity.key) -- platform job id > canonical URL > content -- instead of sha256(url||title||company).",
+        "A retitled relist of the same posting now resolves to the existing row; tracking parameters, host case and trailing slashes no longer create new vacancies.",
+        "Content-only identity stays weak and isSameVacancy refuses to merge on it, so a same-company job with a different title is never silently absorbed.",
+        "saveJobToDb now delegates to persistJob, so the legacy signature cannot bypass the storage boundary."
       ],
       "tests": [
-        "node tests/run.mjs -> 136 passed (4 new identity tests)"
+        "Scratch PostgreSQL (localhost:55432): full suite 176 passed, 0 failed, 0 skipped across 25 suites.",
+        "storageIdentity suite (7): retitled relist is the same vacancy; tracking/slash variants are the same vacancy; different URLs are not merged; cross-source records stay separate with strong confidence; platform job id governs identity across URL changes; content-only identity is weak and never merged; persistJob returns already_present with the original id for a retitled relist.",
+        "Regression: with the new key the ingest suite (20 concurrent identical submissions, failure classification, post-commit recovery) still passes."
       ],
       "evidence_paths": [
         "src/domain/identity.ts",
-        "tests/identity.spec.js"
+        "src/utils/jobStore.ts",
+        "tests/storageIdentity.spec.js",
+        "tests/ingest.spec.js"
       ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Use identities in dedup/jobStore instead of the title+company content hash, and add a corroboration rule (location + description) before any content-based merge."
+      "blockers": [
+        "src/utils/dedup.ts still uses its own normalized title/company/description fingerprints via src/utils/fingerprint.ts; moving the in-memory dedup store onto identity keys is follow-on work outside W08's storage scope."
+      ],
+      "next_action": "W14: remove unsafe execution, transport and secret logging paths."
     },
     {
       "task_id": "W09",
@@ -1197,8 +1204,8 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 9,
-    "in_progress": 7,
+    "verified": 10,
+    "in_progress": 6,
     "pending": 32,
     "total": 48
   }

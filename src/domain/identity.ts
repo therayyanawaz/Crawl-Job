@@ -108,3 +108,45 @@ export function buildIdentity(input: IdentityInput): Identity {
 export function isMergeSafe(identity: Identity): boolean {
     return identity.confidence === 'exact' || identity.confidence === 'strong';
 }
+
+/**
+ * Builds the identity from a raw record as the ingress paths see it.
+ *
+ * Uses the platform's own id when the adapter exposed one, then the canonical
+ * URL. The content fallback stays weak on purpose: a same-company relist with a
+ * new title must not be merged by default.
+ */
+export function identityForRecord(record: {
+    platform?: unknown;
+    source?: unknown;
+    platformJobId?: unknown;
+    url?: unknown;
+    title?: unknown;
+    company?: unknown;
+    location?: unknown;
+}): Identity {
+    const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+    return buildIdentity({
+        source: str(record.platform) || str(record.source) || 'unknown',
+        sourceJobId: str(record.platformJobId) || null,
+        url: str(record.url),
+        title: str(record.title),
+        company: str(record.company),
+        location: str(record.location) || null,
+    });
+}
+
+/**
+ * True when two records refer to the same vacancy under a merge-safe basis.
+ *
+ * A weak content match returns false: partial agreement is a review lead, not
+ * an identity.
+ */
+export function isSameVacancy(
+    a: Parameters<typeof identityForRecord>[0],
+    b: Parameters<typeof identityForRecord>[0]
+): boolean {
+    const first = identityForRecord(a);
+    const second = identityForRecord(b);
+    return first.key === second.key && isMergeSafe(first) && isMergeSafe(second);
+}
