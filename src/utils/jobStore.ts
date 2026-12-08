@@ -79,6 +79,11 @@ const RETRYABLE_PG_CODES = new Set([
     '57P01', // admin_shutdown
 ]);
 
+/** True only when the canonical row is durably present. */
+export function isDurableOutcome(result: PersistenceResult): boolean {
+    return result.outcome === 'inserted' || result.outcome === 'already_present';
+}
+
 export function classifyPersistenceError(err: unknown): PersistenceResult {
     const code = (err as { code?: string } | null)?.code;
     if (code && RETRYABLE_PG_CODES.has(code)) {

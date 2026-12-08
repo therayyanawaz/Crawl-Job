@@ -29,7 +29,7 @@ import { createPlaywrightRouter } from 'crawlee';
 import { z } from 'zod';
 import { Selectors } from './config.js';
 import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { saveJobToDb } from './utils/jobStore.js';
+import { persistJob, isDurableOutcome } from './utils/jobStore.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
 import {
@@ -114,26 +114,23 @@ async function saveJob(
         return;
     }
 
+    const persisted = await persistJob(clean as unknown as StorableJob);
+    const durable = isDurableOutcome(persisted);
+    if (durable) {
+        recordJobStored();
+        await markJobAsStored(clean);
+    } else {
+        recordJobPersistenceFailed();
+        log.error(`[Router] ✗ ${persisted.outcome} persistence for "${clean.title}": ${persisted.reason ?? ''}`);
+    }
+
     try {
         await pushData(clean);
-        enqueuePersistenceTask(async () => {
-            try {
-                await markJobAsStored(clean);
-                const insertedId = await saveJobToDb(clean as unknown as StorableJob);
-                if (insertedId !== null) {
-                    recordJobStored();
-                } else {
-                    recordJobPersistenceFailed();
-                }
-            } catch {
-                recordJobPersistenceFailed();
-                throw new Error(`[Router] Persistence failed for "${clean.title}" @ "${clean.company}"`);
-            }
-        });
-        log.info(`[Router] Stored [${clean.source ?? 'unknown'}]: "${clean.title}" @ "${clean.company}"`);
     } catch (err) {
         log.error(`[Router] pushData() failed: ${err}`);
+        return;
     }
+    if (durable) log.info(`[Router] Stored [${clean.source ?? 'unknown'}]: "${clean.title}" @ "${clean.company}"`);
 }
 
 type PlaywrightCrawlingContext_log = import('crawlee').PlaywrightCrawlingContext['log'];

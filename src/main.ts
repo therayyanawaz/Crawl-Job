@@ -60,7 +60,7 @@ import {
     exportReport,
 } from './utils/rateLimitMonitor.js';
 import { pingDb, closeDb } from './utils/db.js';
-import { countJobsInDb, saveJobToDb } from './utils/jobStore.js';
+import { countJobsInDb, persistJob, isDurableOutcome } from './utils/jobStore.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { runOrchestrator } from './orchestrator.js';
 import { initFileLogger, closeFileLogger, initJsonLogger, closeJsonLogger, logStructured } from './utils/fileLogger.js';
@@ -699,21 +699,20 @@ async function runCrawler() {
                 recordJobExtracted();
                 const { isDuplicate } = await isDuplicateJob(record);
                 if (!isDuplicate) {
-                    enqueuePersistenceTask(async () => {
-                        try {
+                    try {
+                        const persisted = await persistJob(record as StorableJob);
+                        if (isDurableOutcome(persisted)) {
                             await markJobAsStored(record);
-                            const insertedId = await saveJobToDb(record as StorableJob);
-                            if (insertedId !== null) {
-                                recordJobStored();
-                            } else {
-                                recordJobPersistenceFailed();
-                            }
-                        } catch {
+                            recordJobStored();
+                            apiJobsCount++;
+                        } else {
                             recordJobPersistenceFailed();
-                            throw new Error(`[API] Persistence failed for "${record.title ?? 'unknown'}"`);
+                            log.error(`[API] ✗ ${persisted.outcome} persistence for "${record.title ?? 'unknown'}": ${persisted.reason ?? ''}`);
                         }
-                    });
-                    apiJobsCount++;
+                    } catch (err: any) {
+                        recordJobPersistenceFailed();
+                        log.error(`[API] Persistence failed for "${record.title ?? 'unknown'}": ${err?.message ?? err}`);
+                    }
                 } else {
                     recordJobDeduplicated();
                 }
@@ -779,6 +778,14 @@ async function runCrawler() {
     // Final metrics + health snapshot
     logMetricsSummary();
     const finalReport = logHealthReport();
+
+    // A run with unresolved durable-write failures is not a success, even when
+    // the Dataset copy exists: the canonical store is the source of truth.
+    const persistenceFailures = finalReport.snapshot.jobsPersistenceFailed;
+    if (persistenceFailures > 0) {
+        log.error(`[Main] ✗ ${persistenceFailures} job(s) failed durable persistence — exiting nonzero.`);
+        process.exitCode = 1;
+    }
     writeHealthReport(finalReport);
     closeMetrics();
 

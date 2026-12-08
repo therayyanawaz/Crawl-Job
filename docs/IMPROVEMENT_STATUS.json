@@ -339,25 +339,27 @@
         "W06"
       ],
       "changes": [
-        "Added persistJob(): truthful outcomes (inserted / already_present / retryable / permanent) instead of null-for-everything.",
-        "Duplicate detection reads the conflicting row back, so callers see the canonical id; a conflict is never counted as a write failure.",
-        "classifyPersistenceError maps PostgreSQL serialization/deadlock/connection codes to retryable and everything else to permanent.",
-        "Legacy saveJobToDb kept but marked deprecated; it still returns null on failure, so routes must migrate to persistJob before W10 can be verified."
+        "Browser (routes), HTTP/provider (orchestrator) and API/Himalayas (main) ingress now await persistJob before acknowledging; Dataset/pushData copies are written for recovery but never count as durable storage.",
+        "Dedup state is marked only for inserted/already_present outcomes; retryable/permanent failures are counted as persistence failures, not duplicates.",
+        "isDurableOutcome centralizes the acknowledgment predicate across all ingress paths.",
+        "Run completion now exits nonzero when the final metrics report any unresolved durable-write failure, instead of reporting success."
       ],
       "tests": [
-        "Scratch PostgreSQL: 20 concurrent identical persistJob calls -> exactly 1 inserted, 19 already_present, 1 row, all callers share one id.",
-        "A not-null violation returns permanent with a reason, writes no row, and leaves the store usable.",
-        "Retryable vs permanent classification asserted for 40001, 23502 and generic errors.",
-        "Default suite without PostgreSQL: 150 passed, ingest suite skipped via SkipError."
+        "Scratch PostgreSQL: 20 concurrent identical submissions -> 1 inserted, 19 already_present, one row, one canonical id.",
+        "Not-null violation -> permanent, no row, store still usable; 40001 retryable vs 23502 permanent.",
+        "Durability predicate accepts only inserted/already_present.",
+        "Full suite with PostgreSQL: 154 passed, 0 failed, 0 skipped."
       ],
       "evidence_paths": [
         "src/utils/jobStore.ts",
-        "src/domain/outcomes.ts",
+        "src/routes.ts",
+        "src/orchestrator.ts",
+        "src/main.ts",
         "tests/ingest.spec.js"
       ],
       "commit": null,
       "blockers": [],
-      "next_action": "Route Himalayas, HTTP/API and browser ingress through persistJob, return awaitable receipts, and aggregate delivery failures into run status."
+      "next_action": "Add the declared single-writer guard (advisory lock) with a two-process test, and inject a post-insert/pre-ack failure to prove no acknowledged work is lost."
     },
     {
       "task_id": "W11",

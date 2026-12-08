@@ -58,6 +58,19 @@ tests.push({
 });
 
 tests.push({
+    name: 'durability acknowledgment is derived only from committed outcomes',
+    run: async () => {
+        const { isDurableOutcome } = await import('../dist/utils/jobStore.js');
+        for (const outcome of ['inserted', 'already_present']) {
+            if (!isDurableOutcome({ outcome })) throw new Error(`${outcome} must acknowledge`);
+        }
+        for (const outcome of ['retryable', 'permanent']) {
+            if (isDurableOutcome({ outcome })) throw new Error(`${outcome} must not acknowledge`);
+        }
+    },
+});
+
+tests.push({
     name: 'retryable versus permanent errors are classified, not guessed from null',
     run: async () => {
         const { classifyPersistenceError } = await import('../dist/utils/jobStore.js');

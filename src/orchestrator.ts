@@ -26,7 +26,7 @@
 import { log, Dataset } from 'crawlee';
 import { z } from 'zod';
 import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { saveJobToDb } from './utils/jobStore.js';
+import { persistJob, isDurableOutcome } from './utils/jobStore.js';
 import type { StorableJob } from './utils/jobStore.js';
 import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
 import { runJobsParallel } from './utils/jobBatchRunner.js';
@@ -108,28 +108,26 @@ async function saveJobFromSource(raw: RawJobListing, dataset: Dataset): Promise<
         return false;
     }
 
+    // Acknowledge only after the durable write commits; the Dataset copy is a
+    // recovery path, not evidence that the row was stored in PostgreSQL.
+    const persisted = await persistJob(clean as unknown as StorableJob);
+    const durable = isDurableOutcome(persisted);
+    if (durable) {
+        recordJobStored();
+        await markJobAsStored(clean);
+    } else {
+        recordJobPersistenceFailed();
+        log.error(`[Orchestrator] ✗ ${persisted.outcome} persistence for "${clean.title}" @ "${clean.company}": ${persisted.reason ?? ''}`);
+    }
+
     try {
         await dataset.pushData(clean);
-        enqueuePersistenceTask(async () => {
-            try {
-                await markJobAsStored(clean);
-                const insertedId = await saveJobToDb(clean as unknown as StorableJob);
-                if (insertedId !== null) {
-                    recordJobStored();
-                } else {
-                    recordJobPersistenceFailed();
-                }
-            } catch {
-                recordJobPersistenceFailed();
-                throw new Error(`[Orchestrator] Persistence failed for "${clean.title}" @ "${clean.company}"`);
-            }
-        });
-        log.info(`[Orchestrator] ✓ Stored [${clean.source}]: "${clean.title}" @ "${clean.company}"`);
-        return true;
     } catch (err) {
         log.error(`[Orchestrator] pushData failed: ${err}`);
         return false;
     }
+    if (durable) log.info(`[Orchestrator] ✓ Stored [${clean.source}]: "${clean.title}" @ "${clean.company}"`);
+    return durable;
 }
 
 // ─── Tier Execution Helpers ───────────────────────────────────────────────────
