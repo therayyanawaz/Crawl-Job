@@ -24,7 +24,7 @@ export type PersistenceOutcome =
 export interface PersistenceResult {
     outcome: PersistenceOutcome;
     /** Present for inserted/updated/already_present. */
-    jobId?: string;
+    jobId?: string | number;
     /** Present for retryable/permanent. */
     reason?: string;
 }

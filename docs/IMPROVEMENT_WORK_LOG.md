@@ -158,6 +158,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
   (fresh, re-run, drift refusal, legacy convergence).
 - Status: W01–W05 and W09 verified; W06–W08, W14, W19, W21, W36, W39, W43
   have merged work with recorded gaps; the remaining 33 packages are pending.
+
+## 2026-12-08 — W10: Centralize atomic durable ingestion and truthful acknowledgments
+
+- `persistJob` distinguishes inserted, already-present, retryable and permanent.,- 20 concurrent identical submissions produce one row and one canonical id.,- Ingest tests run only against the scratch database and skip loudly otherwise.,- Still open: all ingress paths still call the deprecated null-returning wrapper,,  and run-level delivery aggregation is not wired.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
