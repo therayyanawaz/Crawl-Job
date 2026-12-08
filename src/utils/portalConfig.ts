@@ -47,16 +47,28 @@ export interface ContentFilter {
     negative: string[];
 }
 
+export interface PortalFilters {
+    title_filter: TitleFilter;
+    location_filter?: LocationFilter;
+    salary_filter?: SalaryFilter;
+    content_filter?: ContentFilter;
+}
+
 export interface PortalConfig {
     scan_history: {
         recheck_after_days: number;
     };
-    filters: {
-        title_filter: TitleFilter;
-        location_filter?: LocationFilter;
-        salary_filter?: SalaryFilter;
-        content_filter?: ContentFilter;
-    };
+    /** Canonical location for every filter. Always populated after normalization. */
+    filters: PortalFilters;
+    /**
+     * Input-only legacy location. Older configs put the filters at the top level;
+     * `normalizePortalConfig` folds them into `filters` and removes them here, so
+     * no reader can observe two different filter sets.
+     */
+    title_filter?: TitleFilter;
+    location_filter?: LocationFilter;
+    salary_filter?: SalaryFilter;
+    content_filter?: ContentFilter;
     tracked_companies: PortalEntry[];
     search_queries: Array<{ keywords: string; location?: string; max_results?: number }>;
 }
@@ -138,6 +150,44 @@ function readYamlConfig<T>(filename: string, defaultVal: T): T {
     return defaultVal;
 }
 
+const FILTER_KEYS = ['title_filter', 'location_filter', 'salary_filter', 'content_filter'] as const;
+
+/**
+ * Folds top-level filters into `filters` so every consumer reads one shape.
+ *
+ * Precedence is explicit: a nested value wins over the legacy top-level value.
+ * When both are present and disagree, the nested one is used and the conflict
+ * is reported so the operator learns the file has a dead duplicate.
+ */
+export function normalizePortalConfig(raw: unknown): { config: PortalConfig; warnings: string[] } {
+    const warnings: string[] = [];
+    const source = (raw && typeof raw === 'object' ? { ...(raw as Record<string, any>) } : {}) as Record<string, any>;
+    const nested: Record<string, any> = { ...(source.filters && typeof source.filters === 'object' ? source.filters : {}) };
+
+    for (const key of FILTER_KEYS) {
+        const legacy = source[key];
+        if (legacy === undefined) continue;
+        if (nested[key] === undefined) {
+            nested[key] = legacy;
+        } else if (JSON.stringify(nested[key]) !== JSON.stringify(legacy)) {
+            warnings.push(`filters.${key} and top-level ${key} disagree; the nested value is used`);
+        }
+        delete source[key];
+    }
+
+    source.scan_history = source.scan_history ?? DEFAULT_PORTAL_CONFIG.scan_history;
+    source.tracked_companies = Array.isArray(source.tracked_companies) ? source.tracked_companies : [];
+    source.search_queries = Array.isArray(source.search_queries) ? source.search_queries : [];
+    source.filters = {
+        title_filter: nested.title_filter ?? DEFAULT_PORTAL_CONFIG.filters.title_filter,
+        ...(nested.location_filter === undefined ? {} : { location_filter: nested.location_filter }),
+        ...(nested.salary_filter === undefined ? {} : { salary_filter: nested.salary_filter }),
+        ...(nested.content_filter === undefined ? {} : { content_filter: nested.content_filter }),
+    };
+
+    return { config: source as PortalConfig, warnings };
+}
+
 let _portalConfig: PortalConfig | null = null;
 let _profileConfig: ProfileConfig | null = null;
 
@@ -147,9 +197,19 @@ let _profileConfig: ProfileConfig | null = null;
  */
 export function loadPortalConfig(): PortalConfig {
     if (_portalConfig) return _portalConfig;
+    // A deployed portalConfig must also serve validator/scanner/crawler callers.
 
-    const config = readYamlConfig<PortalConfig | null>('portals.yml', null);
-    _portalConfig = config ?? readYamlConfig<PortalConfig | null>('portals.example.yml', null) ?? DEFAULT_PORTAL_CONFIG;
+
+    const raw = readYamlConfig<Record<string, unknown> | null>('portals.yml', null)
+        ?? readYamlConfig<Record<string, unknown> | null>('portals.example.yml', null);
+
+    if (raw) {
+        const { config, warnings } = normalizePortalConfig(raw);
+        _portalConfig = config;
+        for (const warning of warnings) log.warning(`[Config] portals.yml: ${warning}`);
+    } else {
+        _portalConfig = DEFAULT_PORTAL_CONFIG;
+    }
 
     log.info(
         `[Config] Portal config: ${_portalConfig.tracked_companies.length} company/ies, ` +
@@ -173,21 +233,15 @@ export function loadProfileConfig(): ProfileConfig {
 }
 
 /**
- * Returns only companies that match the title filter (positive keywords).
- * Used to pre-filter before calling providers.
+ * Returns the configured tracked companies, in file order.
+ *
+ * Title filtering is applied per job by `filterJobs`, not here.
  */
 export function getFilteredCompanies(): PortalEntry[] {
-    const config = loadPortalConfig();
-    const titleFilter = config.filters.title_filter;
-
-    // Feed providers (remoteok, remotive, workingnomads) don't need filtering
-    const feedProviderIds = new Set(['remoteok', 'remotive', 'workingnomads']);
-
-    return config.tracked_companies.filter(entry => {
-        if (!entry.provider) return true; // Let detect() handle it
-        if (feedProviderIds.has(entry.provider)) return true;
-        return true;
-    });
+    // Kept as the pre-fetch company selection. Job-level filtering happens in
+    // filterPipeline once titles are known; there is no company-level title
+    // signal, so this must not pretend to filter.
+    return loadPortalConfig().tracked_companies;
 }
 
 /**

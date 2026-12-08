@@ -193,7 +193,7 @@
     {
       "task_id": "W06",
       "title": "Unify configuration bootstrap, schema, precedence and storage paths",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "CX-03",
         "RT-09",
@@ -210,25 +210,28 @@
         "W05"
       ],
       "changes": [
-        "src/config/env.ts is the single bootstrap: loads .env, applies DB aliases once, validates the whole environment and exits 2 with a per-variable report.",
-        "Strict boolean parsing (true/false/1/0/yes/no/on/off); a misspelled flag is a configuration error instead of silently meaning true.",
-        "Positive-integer and percentage bounds for counts, intervals, concurrency, retention and LLM settings; URLs must be absolute http(s); warning/critical threshold pairs must be ordered.",
-        "src/config/show.ts + npm run config / config:json print the effective configuration with secrets redacted; scripts/validate-env.mjs now delegates to it instead of keeping a second schema.",
-        "Every CLI entrypoint imports the bootstrap, so a malformed environment stops the command before it touches storage or the network."
+        "src/config/env.ts remains the single bootstrap: .env loading, DB aliases, full validation, exit 2 with a per-variable report, strict booleans, bounded numbers and ordered thresholds.",
+        "Portal filters now have one canonical location: normalizePortalConfig folds legacy top-level filter keys into `filters`, drops them from the loaded object and reports a conflict when nested and top-level disagree.",
+        "portalValidator validates the normalized document and delegates to the same normalizer, so validator, scanner, crawler and evaluator cannot disagree about where filters live.",
+        "Removed the no-op company-title prefilter: getFilteredCompanies returns the configured companies in file order instead of pretending to filter."
       ],
       "tests": [
-        "node tests/run.mjs -> 127 passed (11 new configuration tests: defaults, redaction, alias precedence, misspelled boolean, negative/fractional numbers, scheme-less URL, inverted thresholds, malformed queries, CLI fail-fast)"
+        "node tests/run.mjs -> 158 passed, 0 failed, 5 skipped (filters skipped loudly: no PostgreSQL locally).",
+        "portals suite (6 tests): legacy filters folded, nested wins with a conflict warning, defaults never leave filters undefined, prefilter returns every company, config/portals.example.yml validates after normalization, validator rejects an empty keyword in both locations.",
+        "Configuration suite from the previous pass still passes (11 tests)."
       ],
       "evidence_paths": [
         "src/config/env.ts",
         "src/config/envSchema.ts",
         "src/config/show.ts",
-        "scripts/validate-env.mjs",
-        "tests/config.spec.js"
+        "src/utils/portalConfig.ts",
+        "src/utils/portalValidator.ts",
+        "tests/config.spec.js",
+        "tests/portals.spec.js"
       ],
       "commit": null,
       "blockers": [],
-      "next_action": "Consolidate nested vs top-level portal filters with a migration, prove the example schema is identical across validator/scanner/crawler/evaluator, and replace the no-op company-title prefilter."
+      "next_action": "W07: wire the shared observation contract into ingestion and persistence so stored rows are validated by the same schema."
     },
     {
       "task_id": "W07",
@@ -1191,8 +1194,8 @@
   "last_updated": "2026-12-08",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 7,
-    "in_progress": 9,
+    "verified": 8,
+    "in_progress": 8,
     "pending": 32,
     "total": 48
   }

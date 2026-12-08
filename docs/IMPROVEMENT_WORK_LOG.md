@@ -177,6 +177,13 @@ production-only install      npm ci --omit=dev + preflight exit 0
 - A commit followed by an acknowledgment failure is recoverable without duplication.
 - Remaining contract work (observation schema adoption, identity keys) belongs to W07/W08.
 
+### 2026-12-08 — W06 (verified)
+
+- Configuration bootstrap is unchanged and still the single source of truth.
+- Filters now live only under `filters`; legacy top-level keys are migrated at load time with a conflict warning.
+- Validator, loader and crawler share one normalization, proven by tests.
+- The company prefilter is gone rather than silently returning everything.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -20,6 +20,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
+import { normalizePortalConfig } from './portalConfig.js';
 import { resolve } from 'node:path';
 import * as yaml from 'js-yaml';
 
@@ -157,51 +158,61 @@ export async function validatePortalsConfig(
     }
 
     // ── title_filter ──────────────────────────────────────────────────────────
-    if (config.title_filter !== undefined) {
-        if (!isObject(config.title_filter)) {
+    // Filters live under `filters`. Legacy top-level filter keys are folded in
+    // by normalizePortalConfig, so validating them as a second shape here would
+    // let the validator accept a config the loader interprets differently.
+    const filterSection = isObject(config.filters) ? config.filters as Record<string, unknown> : config;
+    for (const legacyKey of ['title_filter', 'location_filter', 'salary_filter', 'content_filter']) {
+        if (config.filters !== undefined && config[legacyKey] !== undefined) {
+            add(warnings, legacyKey, `top-level ${legacyKey} is ignored because filters.${legacyKey} is set`);
+        }
+    }
+
+    if (filterSection.title_filter !== undefined) {
+        if (!isObject(filterSection.title_filter)) {
             add(errors, 'title_filter', 'title_filter must be an object');
         } else {
-            validateKeywordList(config.title_filter.positive, 'title_filter.positive', errors);
-            validateKeywordList(config.title_filter.negative, 'title_filter.negative', errors);
-            if (config.title_filter.seniority_boost !== undefined) {
-                validateKeywordList(config.title_filter.seniority_boost, 'title_filter.seniority_boost', errors);
+            validateKeywordList(filterSection.title_filter.positive, 'title_filter.positive', errors);
+            validateKeywordList(filterSection.title_filter.negative, 'title_filter.negative', errors);
+            if (filterSection.title_filter.seniority_boost !== undefined) {
+                validateKeywordList(filterSection.title_filter.seniority_boost, 'title_filter.seniority_boost', errors);
             }
         }
     }
 
     // ── location_filter ───────────────────────────────────────────────────────
-    if (config.location_filter !== undefined) {
-        if (!isObject(config.location_filter)) {
+    if (filterSection.location_filter !== undefined) {
+        if (!isObject(filterSection.location_filter)) {
             add(errors, 'location_filter', 'location_filter must be an object');
         } else {
-            validateKeywordList(config.location_filter.always_allow, 'location_filter.always_allow', errors);
-            validateKeywordList(config.location_filter.allow, 'location_filter.allow', errors);
-            validateKeywordList(config.location_filter.block, 'location_filter.block', errors);
+            validateKeywordList(filterSection.location_filter.always_allow, 'location_filter.always_allow', errors);
+            validateKeywordList(filterSection.location_filter.allow, 'location_filter.allow', errors);
+            validateKeywordList(filterSection.location_filter.block, 'location_filter.block', errors);
         }
     }
 
     // ── content_filter ────────────────────────────────────────────────────────
-    if (config.content_filter !== undefined) {
-        if (!isObject(config.content_filter)) {
+    if (filterSection.content_filter !== undefined) {
+        if (!isObject(filterSection.content_filter)) {
             add(errors, 'content_filter', 'content_filter must be an object');
         } else {
-            validateKeywordList(config.content_filter.positive, 'content_filter.positive', errors);
-            validateKeywordList(config.content_filter.negative, 'content_filter.negative', errors);
+            validateKeywordList(filterSection.content_filter.positive, 'content_filter.positive', errors);
+            validateKeywordList(filterSection.content_filter.negative, 'content_filter.negative', errors);
         }
     }
 
     // ── salary_filter ─────────────────────────────────────────────────────────
-    if (config.salary_filter !== undefined) {
-        if (!isObject(config.salary_filter)) {
+    if (filterSection.salary_filter !== undefined) {
+        if (!isObject(filterSection.salary_filter)) {
             add(errors, 'salary_filter', 'salary_filter must be an object');
         } else {
-            if (config.salary_filter.min !== undefined && (!Number.isFinite(Number(config.salary_filter.min)) || Number(config.salary_filter.min) < 0)) {
+            if (filterSection.salary_filter.min !== undefined && (!Number.isFinite(Number(filterSection.salary_filter.min)) || Number(filterSection.salary_filter.min) < 0)) {
                 add(errors, 'salary_filter.min', 'salary_filter.min must be a non-negative number when set');
             }
-            if (config.salary_filter.max !== undefined && (!Number.isFinite(Number(config.salary_filter.max)) || Number(config.salary_filter.max) < 0)) {
+            if (filterSection.salary_filter.max !== undefined && (!Number.isFinite(Number(filterSection.salary_filter.max)) || Number(filterSection.salary_filter.max) < 0)) {
                 add(errors, 'salary_filter.max', 'salary_filter.max must be a non-negative number when set');
             }
-            if (config.salary_filter.currency !== undefined && typeof config.salary_filter.currency !== 'string') {
+            if (filterSection.salary_filter.currency !== undefined && typeof filterSection.salary_filter.currency !== 'string') {
                 add(errors, 'salary_filter.currency', 'salary_filter.currency must be a string when set');
             }
         }
@@ -358,8 +369,18 @@ export async function validatePortalsFile(filePath: string): Promise<ValidationR
         };
     }
 
-    const result = await validatePortalsConfig(parsed, { providerIds });
-    return { found: true, ...result };
+    // Validate the normalized document, not the raw one: the validator must see
+    // exactly the shape the loader hands to the scanner and crawler.
+    const { config, warnings: normalizationWarnings } = normalizePortalConfig(parsed);
+    const result = await validatePortalsConfig(config, { providerIds });
+    return {
+        found: true,
+        errors: result.errors,
+        warnings: [
+            ...normalizationWarnings.map((message) => ({ path: '<root>', message })),
+            ...result.warnings,
+        ],
+    };
 }
 
 // ─── Self-Test ────────────────────────────────────────────────────────────────
