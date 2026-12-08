@@ -128,6 +128,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Added `src/domain/identity.ts`: exact source id, strong canonical URL, weak,  content key. Weak identities are never allowed to overwrite stored rows.,- URL canonicalization drops tracking parameters, fragments and case noise.,- Not yet wired into `dedup.ts`/`jobStore`; that is the next W08 step and part of,  the W10 ingestion contract.
 
+
+## 2026-12-08 — W09: Add versioned, recoverable data migrations and temporal updates
+
+- Migrations are now versioned rows with checksums instead of a single,  unconditional script; a changed shipped migration and an unknown applied id,  both stop the runner.,- `--check` prints pending work and exits 3, so CI can gate deployment.,- Not executed against PostgreSQL here; the next session must rehearse fresh and,  legacy databases on disposable infrastructure.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -297,7 +297,7 @@
     {
       "task_id": "W09",
       "title": "Add versioned, recoverable data migrations and temporal updates",
-      "status": "pending",
+      "status": "in_progress",
       "finding_ids": [
         "RT-03",
         "RT-20",
@@ -306,12 +306,24 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "SQL moved into src/db/migrations.ts as immutable, ordered, idempotent migrations with stable ids.",
+        "Runner records id + SHA-256 checksum in schema_migrations, applies pending migrations one transaction each, and refuses drift (unknown applied id or changed checksum) with exit 2.",
+        "npm run db:migrate -- --check reports pending migrations and exits 3 without applying anything."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 141 passed (5 new migration tests: id format/order, idempotency, plan, drift, checksum)"
+      ],
+      "evidence_paths": [
+        "src/db/migrations.ts",
+        "src/db/migrate.ts",
+        "tests/migrations.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "No PostgreSQL instance in this environment: the runner was not executed against a real database."
+      ],
+      "next_action": "Execute fresh + legacy migration paths against a disposable PostgreSQL, and add the temporal update columns (first_seen/last_seen/version)."
     },
     {
       "task_id": "W10",
