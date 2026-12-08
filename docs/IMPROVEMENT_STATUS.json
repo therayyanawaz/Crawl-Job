@@ -267,7 +267,7 @@
     {
       "task_id": "W08",
       "title": "Design and implement conservative, source-aware identity",
-      "status": "pending",
+      "status": "in_progress",
       "finding_ids": [
         "RT-04",
         "RT-05",
@@ -277,12 +277,22 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/domain/identity.ts with a trust order: source namespace+id (exact) > canonical URL (strong) > title+company+location content key (weak).",
+        "canonicalizeUrl strips tracking parameters, fragments and trailing slashes and rejects non-http schemes.",
+        "A content match is explicitly not merge-safe: isMergeSafe only allows exact/strong basis.",
+        "Company normalization removes legal suffixes so 'Acme Ltd' and 'Acme' agree, while different companies never collide."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 136 passed (4 new identity tests)"
+      ],
+      "evidence_paths": [
+        "src/domain/identity.ts",
+        "tests/identity.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "Use identities in dedup/jobStore instead of the title+company content hash, and add a corroboration rule (location + description) before any content-based merge."
     },
     {
       "task_id": "W09",
