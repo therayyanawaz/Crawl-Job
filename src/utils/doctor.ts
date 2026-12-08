@@ -1,3 +1,4 @@
+import '../config/env.js'; // validate configuration before any command logic
 /**
  * src/utils/doctor.ts
  *

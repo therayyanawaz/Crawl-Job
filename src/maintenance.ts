@@ -30,6 +30,7 @@
  *   npm run archive:status
  */
 
+import './config/env.js'; // validate configuration before any command logic
 import 'dotenv/config';
 import { archiveOldDatasets, listArchives } from './utils/archive.js';
 import { cleanupArchives, printStorageUsage, validateRetentionDays, InvalidRetentionError } from './utils/cleanup.js';

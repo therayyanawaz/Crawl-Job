@@ -193,7 +193,7 @@
     {
       "task_id": "W06",
       "title": "Unify configuration bootstrap, schema, precedence and storage paths",
-      "status": "pending",
+      "status": "in_progress",
       "finding_ids": [
         "CX-03",
         "RT-09",
@@ -209,12 +209,26 @@
         "W04",
         "W05"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "src/config/env.ts is the single bootstrap: loads .env, applies DB aliases once, validates the whole environment and exits 2 with a per-variable report.",
+        "Strict boolean parsing (true/false/1/0/yes/no/on/off); a misspelled flag is a configuration error instead of silently meaning true.",
+        "Positive-integer and percentage bounds for counts, intervals, concurrency, retention and LLM settings; URLs must be absolute http(s); warning/critical threshold pairs must be ordered.",
+        "src/config/show.ts + npm run config / config:json print the effective configuration with secrets redacted; scripts/validate-env.mjs now delegates to it instead of keeping a second schema.",
+        "Every CLI entrypoint imports the bootstrap, so a malformed environment stops the command before it touches storage or the network."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 127 passed (11 new configuration tests: defaults, redaction, alias precedence, misspelled boolean, negative/fractional numbers, scheme-less URL, inverted thresholds, malformed queries, CLI fail-fast)"
+      ],
+      "evidence_paths": [
+        "src/config/env.ts",
+        "src/config/envSchema.ts",
+        "src/config/show.ts",
+        "scripts/validate-env.mjs",
+        "tests/config.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "Consolidate nested vs top-level portal filters with a migration, prove the example schema is identical across validator/scanner/crawler/evaluator, and replace the no-op company-title prefilter."
     },
     {
       "task_id": "W07",

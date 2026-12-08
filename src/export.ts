@@ -1,3 +1,4 @@
+import './config/env.js'; // validate configuration before any command logic
 import { Dataset } from 'crawlee';
 import { isDirectExecution } from './utils/entrypoint.js';
 

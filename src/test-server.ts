@@ -1,3 +1,4 @@
+import './config/env.js'; // validate configuration before any command logic
 import http from 'http';
 import { isDirectExecution } from './utils/entrypoint.js';
 

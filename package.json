@@ -106,7 +106,9 @@
     "benchmark:small": "npm run build && node scripts/benchmark-runner.mjs --profile small",
     "benchmark:medium": "npm run build && node scripts/benchmark-runner.mjs --profile medium",
     "benchmark:large": "npm run build && node scripts/benchmark-runner.mjs --profile large",
-    "testsprite": "npx @testsprite/testsprite-mcp@latest"
+    "testsprite": "npx @testsprite/testsprite-mcp@latest",
+    "config": "node dist/config/show.js",
+    "config:json": "node dist/config/show.js --json"
   },
   "keywords": [
     "crawl-job",
