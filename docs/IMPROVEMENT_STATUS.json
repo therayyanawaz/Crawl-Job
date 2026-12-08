@@ -1,6 +1,6 @@
 {
   "audit_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
-  "current_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
+  "current_commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
   "persistence_mode": "postgres-canonical / crawlee-operational / single-process worker (docs/adr/0001)",
   "schema_version": "unversioned (additive ALTERs only; versioned migrations are W09)",
   "task_id": "crawl-job-repair-2026-12",
@@ -40,7 +40,7 @@
         "docs/adr/0001-persistence-and-worker-scope.md",
         "tests/run.mjs"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": []
     },
@@ -80,7 +80,7 @@
         "src/utils/batchRunner.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "Owner must rotate the Serper credential that existed in git history (external action)."
       ],
@@ -115,7 +115,7 @@
         "src/utils/entrypoint.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": []
     },
@@ -150,7 +150,7 @@
         "deploy/crawl-job.service",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "Only Node 22.23.1 is executed in this environment; the 22.13.0 floor is documented, not matrix-tested."
       ],
@@ -183,7 +183,7 @@
         "model-select/package-lock.json",
         "model-select/package.json"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [
         "crawlee 3.x advisories require the crawlee 4 major upgrade (expiry 2027-03-31).",
         "esbuild low-severity dev-server advisory retained (build-only usage)."
@@ -385,7 +385,7 @@
         "src/services/jdEvaluator.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Apply redaction to the remaining log paths (S30) and remove the remaining unsafe exec/transport paths (OPS-08)."
     },
@@ -498,7 +498,7 @@
         "src/sources/jsearchApi.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Repair Serper pagination/result completeness and the remaining direct-source contracts (S23, S24, S26)."
     },
@@ -547,7 +547,7 @@
         "src/utils/filterPipeline.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Implement shared eligibility rules (remote constraint, internship semantics) and remaining CX-05/S26/OPS-30 items."
     },
@@ -843,7 +843,7 @@
         "src/db/migrate.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Add evidence scoring, re-verification scheduling and reopen semantics (OPS-31, OPS-33, RT-03)."
     },
@@ -909,7 +909,7 @@
         "src/utils/archive.ts",
         "tests/containment.spec.js"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
       "next_action": "Unify the remaining maintenance planning/exit-code surface (OPS-17) and add the upload dry-run."
     },
@@ -988,7 +988,8 @@
       "changes": [
         "Test runner fails on empty suites, zero executed tests and per-test timeouts; live network suites are opt-in (RUN_LIVE_TESTS=1 / --live).",
         "Added preflight as a deterministic installation gate and wired it into npm scripts.",
-        "Deterministic suite now runs 115 tests with no network or database."
+        "Deterministic suite now runs 115 tests with no network or database.",
+        "Repaired .github/workflows/ci.yml: removed the deleted lint step, added preflight, and added a model-select build/test job."
       ],
       "tests": [
         "node tests/run.mjs -> 115 passed",
@@ -997,11 +998,12 @@
       "evidence_paths": [
         "tests/run.mjs",
         "tests/containment.spec.js",
-        "src/utils/preflight.ts"
+        "src/utils/preflight.ts",
+        ".github/workflows/ci.yml"
       ],
-      "commit": null,
+      "commit": "bb7cc0dafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Add a CI workflow that runs build, deterministic tests, preflight and model-select build/tests."
+      "next_action": "Run the workflow on a GitHub runner; add live/provider and migration jobs (OPS-09, S36)."
     },
     {
       "task_id": "W44",
