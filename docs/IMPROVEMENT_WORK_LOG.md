@@ -118,6 +118,11 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 - Added `src/config/show.ts` (`npm run config`, `--json`) and made the old,  `scripts/validate-env.mjs` delegate to it, so there is one schema again.,- Booleans are parsed strictly; numbers are bounded positive integers; URLs must,  be absolute http(s); inverted health thresholds and malformed query documents,  are rejected before startup.,- All CLI entrypoints now import the bootstrap: an invalid environment exits 2,  with the offending variable named, before any storage or network side effect.,- Not yet done: portal filter nesting/migration, the four consumer surfaces of,  the example schema, and the no-op company-title prefilter.
 
+
+## 2026-12-08 — W07: Define shared job, source, evaluation and persistence outcomes
+
+- Added `src/domain/outcomes.ts` and `src/domain/jobSchema.ts` (zod).,- Batch validation keeps valid neighbours: a three-record fixture yields two,  accepted observations and one rejection naming the source id and field.,- Evidence is mandatory for hydration; an empty evidence map rejects the record.,- Impossible calendar dates are normalized to null instead of rolling over.,- Persistence outcomes are explicit; not yet used by `jobStore` (that is W10).
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
