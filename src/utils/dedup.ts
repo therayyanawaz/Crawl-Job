@@ -11,12 +11,25 @@
  */
 
 import { log } from 'crawlee';
-import { getJobFingerprints, FingerprintableJob } from './fingerprint.js';
+import { identityForRecord } from '../domain/identity.js';
+/** The record shape dedup needs; identity logic lives in domain/identity.ts. */
+export interface FingerprintableJob {
+    url: string;
+    title: string;
+    company: string;
+    platform?: string;
+    source?: string;
+    platformJobId?: string;
+    description?: string;
+    location?: string;
+    /** ISO date string, e.g. "2026-02-21". */
+    postedDate?: string;
+}
 import { checkDuplicate, markJobAsSeen, getStoreSize } from './dedupStore.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type DuplicateReason = 'url' | 'content' | 'none';
+export type DuplicateReason = 'identity' | 'none';
 
 export interface DedupResult {
     isDuplicate: boolean;
@@ -68,18 +81,17 @@ export async function isDuplicateJob(job: FingerprintableJob): Promise<DedupResu
         return { isDuplicate: false, reason: 'none' };
     }
 
-    const fp = getJobFingerprints(job);
-    const reason = await checkDuplicate(fp); // ← async Redis lookup
+    const identity = identityForRecord(job);
+    const reason = await checkDuplicate(identity);
 
     if (reason !== 'none') {
         stats.totalSkipped++;
-        if (reason === 'url') stats.skippedByUrl++;
-        if (reason === 'content') stats.skippedByContent++;
+        if (reason === 'identity') stats.skippedByUrl++;
 
         if (DEDUP_LOG_SKIPPED) {
             log.debug(
-                `[Dedup] SKIP — ${reason.toUpperCase()} duplicate: ` +
-                `"${fp.normalizedTitle}" @ "${fp.normalizedCompany}" (${job.url})`
+                `[Dedup] SKIP — identity duplicate: ` +
+                `"${job.title}" @ "${job.company}" (${job.url})`
             );
         }
 
@@ -101,8 +113,7 @@ export async function isDuplicateJob(job: FingerprintableJob): Promise<DedupResu
 export async function markJobAsStored(job: FingerprintableJob): Promise<void> {
     if (!DEDUP_ENABLED) return;
 
-    const fp = getJobFingerprints(job);
-    await markJobAsSeen(fp); // ← async Redis write
+    await markJobAsSeen(identityForRecord(job));
     stats.totalStored++;
 }
 

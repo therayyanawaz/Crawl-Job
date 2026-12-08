@@ -70,12 +70,16 @@ INSERT INTO jobs
     (url, title, company, source, location, description,
      salary, job_type, experience, seniority, posted_date,
      platform, platform_job_id, apply_url, source_tier,
-     fingerprint, scraped_at)
+     fingerprint, scraped_at,
+     remote_mode, locations, comp_annual_min, comp_annual_max,
+     comp_currency, comp_period, comp_evidence, evidence,
+     completeness, description_format)
 VALUES
     ($1,  $2,    $3,      $4,     $5,       $6,
      $7,    $8,       $9,         $10,      $11,
      $12,   $13,            $14,       $15,
-     $16,         $17)
+     $16,         $17,
+     $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
 ON CONFLICT (fingerprint) DO NOTHING
 RETURNING id;
 `;
@@ -140,6 +144,16 @@ export async function persistJob(job: StorableJob): Promise<PersistenceResult> {
             job.sourceTier ?? null,
             fingerprint,
             job.scrapedAt,
+            decision.observation.remoteMode,
+            decision.observation.locations,
+            decision.observation.compensation?.annualMin ?? null,
+            decision.observation.compensation?.annualMax ?? null,
+            decision.observation.compensation?.currency ?? null,
+            decision.observation.compensation?.period ?? null,
+            decision.observation.compensation?.evidence ?? null,
+            JSON.stringify(decision.observation.evidence),
+            decision.observation.completeness,
+            decision.observation.descriptionFormat,
         ]);
 
         if (result.rowCount && result.rowCount > 0) {

@@ -5,38 +5,16 @@
  * ingress path (browser, HTTP/provider, API/feed) calls it, so no caller can
  * persist a record the shared contract never saw.
  *
- * Scope note: the full observation contract (remote mode, structured
- * compensation, evidence map, completeness) needs a storage migration that is
- * out of this package's scope. The fields that actually reach the `jobs` table
- * are validated here; the rest are validated when the schema lands in storage.
+ * The contract validated here is the full HydratedObservationSchema. Fields the
+ * table cannot hold yet are carried in the canonical posting and written to the
+ * contract columns added by migration 0003.
  */
 
-import { z } from 'zod';
+import { HydratedObservationSchema, type HydratedObservation } from './jobSchema.js';
 import type { PersistenceOutcome } from './outcomes.js';
 
-const httpUrl = z.string().url().refine((v) => /^https?:\/\//i.test(v), {
-    message: 'url must be absolute http(s)',
-});
-
-/** The subset of the contract that the jobs table can hold today. */
-export const StorableRecordSchema = z.object({
-    url: httpUrl,
-    title: z.string().trim().min(1, { message: 'title is required' }),
-    company: z.string().trim().min(1, { message: 'company is required' }),
-    description: z.string().refine((v) => v.trim().length >= 80, {
-        message: 'a vacancy needs a real description, not a stub',
-    }),
-    source: z.string().trim().min(1),
-    platform: z.string().trim().min(1),
-    scrapedAt: z.string().refine((v) => !Number.isNaN(new Date(v).getTime()), {
-        message: 'scrapedAt must be an ISO timestamp',
-    }),
-});
-
-export type StorableRecord = z.infer<typeof StorableRecordSchema>;
-
 export type IngestDecision =
-    | { accepted: true; record: StorableRecord }
+    | { accepted: true; observation: HydratedObservation }
     | { accepted: false; outcome: Extract<PersistenceOutcome, 'permanent'>; reason: string };
 
 function text(value: unknown): string {
@@ -44,22 +22,48 @@ function text(value: unknown): string {
 }
 
 /**
- * Validates a scraper record before it can be persisted.
- *
- * Rejections carry the first schema issue so callers report why a record was
- * refused instead of silently dropping it.
+ * Adapts a loosely-typed scraper record to the shared contract and validates
+ * it. A rejection names the first failing field so callers report why a record
+ * was refused instead of dropping it silently.
  */
 export function decideIngestion(raw: Record<string, unknown>): IngestDecision {
     const platform = text(raw.platform).trim();
-    const source = text(raw.source).trim();
-    const parsed = StorableRecordSchema.safeParse({
-        url: raw.url,
-        title: raw.title,
-        company: raw.company,
-        description: raw.description,
-        source: source || 'unknown',
-        platform: platform || source || 'unknown',
-        scrapedAt: typeof raw.scrapedAt === 'string' ? raw.scrapedAt : new Date(raw.scrapedAt as any).toISOString(),
+    const source = text(raw.source).trim() || platform || 'unknown';
+    const namespace = platform || source;
+    const url = text(raw.url).trim();
+    const observedAt = text(raw.scrapedAt) ? new Date(text(raw.scrapedAt)) : new Date();
+    const description = text(raw.description);
+
+    const candidate = {
+        source,
+        sourceNamespace: namespace,
+        sourceJobId: text(raw.platformJobId).trim() || url,
+        url,
+        title: text(raw.title).trim(),
+        company: text(raw.company).trim(),
+        discoveredAt: Number.isNaN(observedAt.getTime()) ? new Date() : observedAt,
+    };
+
+    const postedAt = text(raw.postedDate) ? new Date(text(raw.postedDate)) : null;
+    const locations = Array.isArray(raw.locations)
+        ? raw.locations.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+        : text(raw.location).trim()
+            ? [text(raw.location).trim()]
+            : [];
+
+    const parsed = HydratedObservationSchema.safeParse({
+        candidate,
+        description,
+        descriptionFormat: raw.descriptionFormat === 'html' ? 'html' : 'text',
+        applyUrl: text(raw.applyUrl).trim() || null,
+        remoteMode: ['onsite', 'hybrid', 'remote'].includes(text(raw.remoteMode)) ? text(raw.remoteMode) : 'unknown',
+        locations,
+        compensation: normalizeCompensation(raw),
+        experience: text(raw.experience).trim() || null,
+        postedAt: postedAt && !Number.isNaN(postedAt.getTime()) ? postedAt : null,
+        updatedAt: null,
+        evidence: normalizeEvidence(raw, description),
+        completeness: typeof raw.completeness === 'number' ? raw.completeness : 1,
     });
 
     if (!parsed.success) {
@@ -70,5 +74,32 @@ export function decideIngestion(raw: Record<string, unknown>): IngestDecision {
             reason: `${issue.path.join('.') || '(root)'}: ${issue.message}`,
         };
     }
-    return { accepted: true, record: parsed.data };
+    return { accepted: true, observation: parsed.data };
+}
+
+function normalizeCompensation(raw: Record<string, unknown>) {
+    const comp = raw.compensation;
+    if (!comp || typeof comp !== 'object') return null;
+    const c = comp as Record<string, unknown>;
+    const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    return {
+        annualMin: num(c.annualMin),
+        annualMax: num(c.annualMax),
+        currency: typeof c.currency === 'string' && c.currency.length === 3 ? c.currency : null,
+        period: ['year', 'month', 'week', 'day', 'hour', 'unknown'].includes(text(c.period)) ? (c.period as string) : 'unknown',
+        evidence: typeof c.evidence === 'string' && c.evidence.trim() ? c.evidence : null,
+    };
+}
+
+function normalizeEvidence(raw: Record<string, unknown>, description: string): Record<string, string> {
+    const supplied = raw.evidence && typeof raw.evidence === 'object' ? (raw.evidence as Record<string, unknown>) : {};
+    const evidence: Record<string, string> = {};
+    for (const [key, value] of Object.entries(supplied)) {
+        if (typeof value === 'string' && value.trim()) evidence[key] = value;
+    }
+    if (!evidence.description) {
+        // The adapter handed us the description directly: record that provenance.
+        evidence.description = description.trim() ? 'adapter:description' : 'missing';
+    }
+    return evidence;
 }

@@ -108,6 +108,24 @@ export const MIGRATIONS: Migration[] = [
         description: 'query indexes including full-text search',
         sql: INDEXES.join('\n'),
     },
+    {
+        id: '0003_observation_contract',
+        description: 'observation contract columns: remote mode, structured compensation, evidence, completeness',
+        sql: [
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS remote_mode   TEXT;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS locations     TEXT[];`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS comp_annual_min NUMERIC(14, 2);`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS comp_annual_max NUMERIC(14, 2);`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS comp_currency   TEXT;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS comp_period     TEXT;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS comp_evidence   TEXT;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS evidence        JSONB;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completeness    NUMERIC(4, 3);`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS description_format TEXT;`,
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS updated_at      TIMESTAMPTZ;`,
+            `CREATE INDEX IF NOT EXISTS idx_jobs_remote_mode ON jobs(remote_mode);`,
+        ].join('\n'),
+    },
 ];
 
 export function migrationChecksum(sql: string): string {

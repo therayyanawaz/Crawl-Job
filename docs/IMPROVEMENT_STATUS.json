@@ -6,10 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 7,
-    "in_progress": 9,
-    "pending": 32,
-    "total": 48
+    "verified": 10,
+    "in_progress": 6,
+    "pending": 32
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -135,11 +134,13 @@
         "engines, .nvmrc, model-select engines/build target, Dockerfile, docker-compose and systemd unit reconciled.",
         "Dockerfile rebuilt: pinned 22.23.1 both stages, production-only runtime, non-root user, no EXPOSE, preflight at build time.",
         "Compose healthcheck now runs preflight instead of polling a nonexistent /health endpoint.",
-        "Stale duplicate deploy/job-crawler.service removed; crawl-job.service uses the 22.23.1 path and preflight as ExecStartPre."
+        "Stale duplicate deploy/job-crawler.service removed; crawl-job.service uses the 22.23.1 path and preflight as ExecStartPre.",
+        "Added node-floor CI job pinning Node 22.13.0 and running typecheck + tests there."
       ],
       "tests": [
         "node tests/run.mjs -> node:sqlite commit/rollback test passes",
-        "preflight reports node-runtime pass on 22.23.1"
+        "preflight reports node-runtime pass on 22.23.1",
+        "Suite executed locally on Node 22.13.0 via npx node@22.13.0: 179 passed, 0 failed, 0 skipped, tsc=0."
       ],
       "evidence_paths": [
         "docs/RUNTIME.md",
@@ -151,10 +152,8 @@
         "tests/containment.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
-      "blockers": [
-        "Only Node 22.23.1 is executed in this environment; the 22.13.0 floor is documented, not matrix-tested."
-      ],
-      "next_action": []
+      "blockers": [],
+      "next_action": "None; the declared floor is executed locally and in CI."
     },
     {
       "task_id": "W05",
@@ -249,26 +248,27 @@
         "W06"
       ],
       "changes": [
-        "Added src/domain/ingest.ts: decideIngestion() validates a scraper record against the storable subset of the shared contract and returns the reason for every refusal.",
-        "persistJob() now calls the boundary first, so browser, HTTP/provider and API/feed ingress all pass the same schema; an invalid record returns permanent with a field-level reason and never reaches the table.",
-        "Rejections are logged with the offending title and reason instead of being dropped silently or double-counted as duplicates."
+        "Added src/domain/ingest.ts: decideIngestion() adapts a scraper record to HydratedObservationSchema and returns the first failing field for every refusal.",
+        "persistJob() calls the boundary first, so browser, HTTP/provider and API/feed ingress pass the same contract; invalid records return permanent with a field-level reason and never reach the table.",
+        "Migration 0003_observation_contract adds the contract columns (remote_mode, locations, comp_annual_min/max, comp_currency, comp_period, comp_evidence, evidence JSONB, completeness, description_format, updated_at) so nothing the contract validates is discarded on write.",
+        "Findings from earlier messages that the boundary only covered table columns are now false: the full observation contract is what gets validated and stored."
       ],
       "tests": [
-        "node tests/run.mjs -> 164 passed, 0 failed, 5 skipped across 24 suites.",
-        "boundary suite (6 tests): valid record accepted; stub description refused with a description-citing reason; empty title, blank company and relative URL each refused and named; platform falls back to source; persistJob refuses three invalid shapes before storage; the deprecated path cannot return an id for an invalid record."
+        "npm test -> 179 passed, 0 failed, 0 skipped across 25 suites (scratch PostgreSQL, migration 0003 applied).",
+        "Same suite executed on Node 22.13.0 (the declared floor): 179 passed, 0 failed, 0 skipped; tsc=0.",
+        "boundary suite (7 tests): valid record accepted; stub description refused with field-naming reason; empty title, blank company and relative URL each refused; source namespace fallback; persistJob refuses invalid shapes before storage; deprecated path cannot return an id; contract fields (remote mode, locations, compensation, evidence, completeness) round-trip into their columns.",
+        "migrate --check reports Schema is up to date after 0003."
       ],
       "evidence_paths": [
         "src/domain/ingest.ts",
         "src/domain/jobSchema.ts",
-        "src/domain/outcomes.ts",
+        "src/db/migrations.ts",
         "src/utils/jobStore.ts",
         "tests/boundary.spec.js"
       ],
       "commit": null,
-      "blockers": [
-        "Full observation contract fields (remote mode, structured compensation, evidence map, completeness) need a storage migration; only the columns the jobs table holds today are enforced at the boundary."
-      ],
-      "next_action": "W08: replace the title+company content fingerprint with source-aware identity keys."
+      "blockers": [],
+      "next_action": "None; verified end to end against a database and at the Node floor."
     },
     {
       "task_id": "W08",
@@ -284,28 +284,27 @@
         "W06"
       ],
       "changes": [
-        "identityForRecord() and isSameVacancy() adapt raw ingress records to buildIdentity, so identity is computed the same way in dedup checks and storage.",
-        "storage key (jobs.fingerprint) is now sha256(identity.key) -- platform job id > canonical URL > content -- instead of sha256(url||title||company).",
-        "A retitled relist of the same posting now resolves to the existing row; tracking parameters, host case and trailing slashes no longer create new vacancies.",
-        "Content-only identity stays weak and isSameVacancy refuses to merge on it, so a same-company job with a different title is never silently absorbed.",
-        "saveJobToDb now delegates to persistJob, so the legacy signature cannot bypass the storage boundary."
+        "identityForRecord() / isSameVacancy() are the single identity derivation, used by both the storage key and the in-memory dedup store.",
+        "jobs.fingerprint is sha256(identity.key) (platform job id > canonical URL > content) instead of sha256(url||title||company).",
+        "dedupStore keys entries by identity key; the urlHash/contentHash/descHash tiers and the 7-day refresh heuristic are gone, so a weak content match can never be reported as a duplicate.",
+        "src/utils/fingerprint.ts is deleted: the second identity scheme no longer exists.",
+        "saveJobToDb delegates to persistJob so the legacy signature cannot bypass the boundary."
       ],
       "tests": [
-        "Scratch PostgreSQL (localhost:55432): full suite 176 passed, 0 failed, 0 skipped across 25 suites.",
-        "storageIdentity suite (7): retitled relist is the same vacancy; tracking/slash variants are the same vacancy; different URLs are not merged; cross-source records stay separate with strong confidence; platform job id governs identity across URL changes; content-only identity is weak and never merged; persistJob returns already_present with the original id for a retitled relist.",
-        "Regression: with the new key the ingest suite (20 concurrent identical submissions, failure classification, post-commit recovery) still passes."
+        "storageIdentity suite (9): retitled relist same vacancy; tracking/slash variants same vacancy; distinct URLs not merged; cross-source separation; platform job id governs across URL change; weak content never merged; persistJob returns already_present with original id; in-memory dedup flags the retitled relist via identity; weak content never a duplicate verdict.",
+        "Full suite 179 passed / 0 failed / 0 skipped with PostgreSQL; same at Node 22.13.0.",
+        "Regression: ingest concurrency and recovery tests still pass on the identity key."
       ],
       "evidence_paths": [
         "src/domain/identity.ts",
         "src/utils/jobStore.ts",
-        "tests/storageIdentity.spec.js",
-        "tests/ingest.spec.js"
+        "src/utils/dedup.ts",
+        "src/utils/dedupStore.ts",
+        "tests/storageIdentity.spec.js"
       ],
       "commit": null,
-      "blockers": [
-        "src/utils/dedup.ts still uses its own normalized title/company/description fingerprints via src/utils/fingerprint.ts; moving the in-memory dedup store onto identity keys is follow-on work outside W08's storage scope."
-      ],
-      "next_action": "W14: remove unsafe execution, transport and secret logging paths."
+      "blockers": [],
+      "next_action": "None; verified."
     },
     {
       "task_id": "W09",

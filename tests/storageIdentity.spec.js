@@ -91,4 +91,35 @@ tests.push({
     },
 });
 
+tests.push({
+    name: 'the in-memory dedup store uses the same identity, not a content hash',
+    run: async () => {
+        const { isDuplicateJob, markJobAsStored, clearDedupStore } = await import('../dist/utils/dedup.js');
+        const { clearDedupStore: resetStore } = await import('../dist/utils/dedupStore.js');
+        resetStore();
+        const original = { ...base, url: 'https://example.com/jobs/dedup-1' };
+        await markJobAsStored(original);
+        const relist = await isDuplicateJob({ ...original, title: 'Platform Engineer (Senior)' });
+        if (!relist.isDuplicate) throw new Error('retitled relist not recognised by dedup');
+        if (relist.reason !== 'identity') throw new Error('reason=' + relist.reason);
+        const other = await isDuplicateJob({ ...original, url: 'https://example.com/jobs/dedup-2' });
+        if (other.isDuplicate) throw new Error('distinct role treated as duplicate');
+        resetStore();
+    },
+});
+
+tests.push({
+    name: 'a weak content-only match is never a duplicate verdict',
+    run: async () => {
+        const { isDuplicateJob, markJobAsStored } = await import('../dist/utils/dedup.js');
+        const { clearDedupStore: resetStore } = await import('../dist/utils/dedupStore.js');
+        resetStore();
+        const unfetchable = { ...base, url: 'not a url', platform: 'fixture' };
+        await markJobAsStored(unfetchable);
+        const decision = await isDuplicateJob({ ...unfetchable, url: 'still not a url' });
+        if (decision.isDuplicate) throw new Error('weak content match reported as duplicate');
+        resetStore();
+    },
+});
+
 export default tests;

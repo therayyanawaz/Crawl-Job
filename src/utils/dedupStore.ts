@@ -23,14 +23,13 @@
  * {
  *   "version": 1,
  *   "entries": {
- *     "<urlHash>":     { "storedAt": "<ISO>", "contentHash": "...", "descHash": "..." },
+ *     "<identity-key>": { "storedAt": "<ISO>", "basis": "...", "confidence": "..." },
  *     ...
  *   }
  * }
  *
- * The urlHash is the primary key.  contentHash and descHash are stored
- * alongside it so we can efficiently check cross-board duplicates without
- * a second lookup pass.
+ * The identity key is the primary key. This is the same key the jobs table's
+ * unique constraint uses, so there is exactly one identity scheme.
  *
  * RETENTION & CLEANUP:
  * Entries older than DEDUP_RETENTION_DAYS (default 30) are pruned at startup
@@ -41,14 +40,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
-import type { JobFingerprints } from './fingerprint.js';
+import type { Identity } from '../domain/identity.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface StoreEntry {
     storedAt: string; // ISO timestamp
-    contentHash: string;
-    descHash: string;
+    /** How the identity was established, for reporting only. */
+    basis: Identity['basis'];
+    confidence: Identity['confidence'];
 }
 
 interface StoreFile {
@@ -68,24 +68,24 @@ const RETENTION_DAYS = Number(process.env.DEDUP_RETENTION_DAYS ?? 30);
  * In-process cache mirrors the disk file for O(1) lookup during a crawl run.
  * On startup we load disk → cache. On writes we update both atomically.
  */
-let memCache: StoreFile = { version: 1, entries: {} };
-let isDirty = false;  // true if memCache has unsaved changes
+let store: StoreFile = { version: 1, entries: {} };
+let isDirty = false;  // true if the in-memory store has unsaved changes
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 
 // ─── Internal Helpers ─────────────────────────────────────────────────────────
 
 function loadFromDisk(): void {
     if (!fs.existsSync(STORE_PATH)) {
-        memCache = { version: 1, entries: {} };
+        store = { version: 1, entries: {} };
         return;
     }
     try {
         const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-        memCache = JSON.parse(raw) as StoreFile;
-        log.info(`[DedupStore] Loaded ${Object.keys(memCache.entries).length} fingerprints from disk.`);
+        store = JSON.parse(raw) as StoreFile;
+        log.info(`[DedupStore] Loaded ${Object.keys(store.entries).length} fingerprints from disk.`);
     } catch (err: any) {
         log.warning(`[DedupStore] Store file corrupt — starting fresh. (${err.message})`);
-        memCache = { version: 1, entries: {} };
+        store = { version: 1, entries: {} };
     }
 }
 
@@ -94,7 +94,7 @@ function saveToDisk(): void {
         fs.mkdirSync(STORE_DIR, { recursive: true });
         // Write to a temp file first, then atomic rename to avoid corruption
         const tmp = STORE_PATH + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(memCache, null, 2), 'utf-8');
+        fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf-8');
         fs.renameSync(tmp, STORE_PATH);
         isDirty = false;
     } catch (err: any) {
@@ -102,13 +102,13 @@ function saveToDisk(): void {
     }
 }
 
-/** Removes entries older than RETENTION_DAYS from memCache. */
+/** Removes entries older than RETENTION_DAYS from store. */
 function pruneOldEntries(): number {
     const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
     let pruned = 0;
-    for (const [urlHash, entry] of Object.entries(memCache.entries)) {
+    for (const [urlHash, entry] of Object.entries(store.entries)) {
         if (new Date(entry.storedAt).getTime() < cutoff) {
-            delete memCache.entries[urlHash];
+            delete store.entries[urlHash];
             pruned++;
         }
     }
@@ -141,7 +141,7 @@ export function initDedupStore(): void {
     }
 
     log.info(
-        `[DedupStore] Initialised. ${Object.keys(memCache.entries).length} fingerprints in store. ` +
+        `[DedupStore] Initialised. ${Object.keys(store.entries).length} fingerprints in store. ` +
         `Retention: ${RETENTION_DAYS} days.`
     );
 }
@@ -158,52 +158,32 @@ export function initDedupStore(): void {
  *
  * @returns "url" | "content" | "none" — tells the caller WHY it's a dup.
  */
-export function checkDuplicate(
-    fp: JobFingerprints
-): 'url' | 'content' | 'none' {
-    // Tier 1: URL hash — exact match, cheapest check
-    if (memCache.entries[fp.urlHash]) {
-        return 'url';
-    }
-
-    // Tier 2: content hash — scan all entries for matching contentHash
-    // We iterate the values; at 10k entries this is ~10 ms worst-case.
-    // If scale grows to 100k+, switch to a secondary Map<contentHash, urlHash>.
-    for (const entry of Object.values(memCache.entries)) {
-        if (entry.contentHash === fp.contentHash) {
-            // Is the description also identical? Strong duplicate signal.
-            if (entry.descHash === fp.descHash) return 'content';
-
-            // Content matches but desc differs:
-            // Could be a refreshed posting. Check entry age:
-            const ageDays =
-                (Date.now() - new Date(entry.storedAt).getTime()) / (24 * 60 * 60 * 1000);
-            // If last seen >7 days ago, treat as a new/refreshed posting
-            if (ageDays < 7) return 'content';
-        }
-    }
-
-    return 'none';
+/**
+ * Checks whether a job is a duplicate by its source-aware identity.
+ *
+ * Only exact and strong identities count: a weak content match is a lead for
+ * review, never a duplicate verdict.
+ */
+export function checkDuplicate(identity: Identity): 'identity' | 'none' {
+    if (!store.entries[identity.key]) return 'none';
+    if (identity.confidence === 'weak') return 'none';
+    return 'identity';
 }
 
 /**
- * Records a job's fingerprints in the store, marking it as "seen".
- * Call this ONLY after the job has been successfully saved to the Crawlee Dataset.
+ * Records an identity as seen. Call only after the durable write committed.
  */
-export function markJobAsSeen(fp: JobFingerprints): void {
-    memCache.entries[fp.urlHash] = {
+export function markJobAsSeen(identity: Identity): void {
+    store.entries[identity.key] = {
         storedAt: new Date().toISOString(),
-        contentHash: fp.contentHash,
-        descHash: fp.descHash,
+        basis: identity.basis,
+        confidence: identity.confidence,
     };
     isDirty = true;
 }
 
-/**
- * Returns the total number of fingerprints currently tracked.
- */
 export function getStoreSize(): number {
-    return Object.keys(memCache.entries).length;
+    return Object.keys(store.entries).length;
 }
 
 /**
@@ -231,7 +211,7 @@ export function closeDedupStore(): void {
  * Wipes the entire store.  Useful for testing or forcing a full re-scrape.
  */
 export function clearDedupStore(): void {
-    memCache = { version: 1, entries: {} };
+    store = { version: 1, entries: {} };
     saveToDisk();
     log.info('[DedupStore] Store cleared.');
 }

@@ -200,6 +200,34 @@ production-only install      npm ci --omit=dev + preflight exit 0
 - Proven against a real database: 176 passed, 0 failed, 0 skipped.
 - Known limit recorded: the in-memory dedup store still uses its own fingerprints.
 
+## 2026-02-21 — Closing the W04, W07 and W08 gaps
+
+These three packages were already marked verified, but each carried a stated
+gap. This pass removes the gap rather than the wording.
+
+- **W07 — the boundary validated less than it claimed.** It validated only the
+  columns the table had. Migration `0003_observation_contract` adds the
+  contract columns (remote mode, locations, structured compensation with
+  currency/period/evidence, evidence map, completeness, description format,
+  updated_at), `decideIngestion` now validates against
+  `HydratedObservationSchema`, and the insert writes all of it. A contract
+  field can no longer be accepted in memory and silently dropped on write.
+- **W08 — there were two identity schemes.** The storage key had moved to
+  `buildIdentity`; `dedup.ts` still hashed normalized title/company/description.
+  Both now derive identity from `identityForRecord`, `dedupStore` keys entries
+  by identity key, and `src/utils/fingerprint.ts` is deleted. A weak
+  content-only match can no longer be reported as a duplicate.
+- **W04 — the Node floor was documented, never executed.** The suite now runs
+  on Node 22.13.0 locally (179 passed, 0 failed, 0 skipped) and a `node-floor`
+  CI job pins that version so it stays exercised.
+
+Verification: `npm test` with a scratch PostgreSQL — **179 passed, 0 failed,
+0 skipped across 25 suites**; `tsc` 0; `migrate --check` reports the schema up
+to date; the same suite passes on Node 22.13.0.
+
+Remaining open and outside code control: the Serper credential in git history
+must be rotated by the owner (W02), and the crawlee 3.x advisories remain
+until the v4 major upgrade (W05, expiry 2027-03-31).
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
