@@ -26,6 +26,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'no
 import { resolve, join, dirname } from 'node:path';
 import { fetchJson, makeHttpCtx } from '../providers/_http.js';
 import type { Provider, ProviderEntry, Job } from '../providers/_types.js';
+import { runFilterPipeline, type FilterResult } from './filterPipeline.js';
+import { loadPortalConfig, type PortalConfig } from './portalConfig.js';
+import { loadCandidatePolicy, salaryTargetVerdict, roleRelevance } from './candidatePolicy.js';
+import type { CandidatePolicy, RoleRelevance } from './candidatePolicy.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
 
@@ -64,6 +68,16 @@ export interface ScanAtsResult {
     newMatches: number;
     offers: JobOffer[];
     sources: string[];
+    /** Why postings were not offered, counted instead of silently dropped. */
+    skipped: {
+        unknownDate: number;
+        ineligible: number;
+        duplicate: number;
+    };
+    /** First reason per rejection, so a misconfigured filter is visible. */
+    rejectionReasons: string[];
+    /** Where the candidate policy came from, and what it warned about. */
+    candidatePolicy: { source: 'profile' | 'none'; warnings: string[] };
 }
 
 export interface JobOffer extends Job {
@@ -181,42 +195,23 @@ const SOURCES: Record<string, AtsSource> = {
     },
 };
 
-// ─── Filter helpers ───────────────────────────────────────────────────────────
+// ─── Eligibility ──────────────────────────────────────────────────────────────
 
-interface TitleFilterConfig {
-    positive?: string[];
-    negative?: string[];
+/**
+ * W21: the reverse scan uses the same rules as every other source tier. The old
+ * local filters used substring matching and let "Remote" pass before any block
+ * rule, so a Remote-US-only posting was offered to a candidate in India.
+ */
+export function offerEligibility(job: Job, config: PortalConfig): FilterResult {
+    return runFilterPipeline(job, config);
 }
 
-interface LocationFilterConfig {
-    positive?: string[];
-    negative?: string[];
-    remote?: boolean;
-}
-
-function buildTitleFilter(config?: TitleFilterConfig): (title: string) => boolean {
-    const positiveKeywords = config?.positive?.map(k => k.toLowerCase()) ?? [];
-    const negativeKeywords = config?.negative?.map(k => k.toLowerCase()) ?? [];
-
-    return (title: string): boolean => {
-        const lower = title.toLowerCase();
-        if (positiveKeywords.length > 0 && !positiveKeywords.some(k => lower.includes(k))) return false;
-        if (negativeKeywords.some(k => lower.includes(k))) return false;
-        return true;
-    };
-}
-
-function buildLocationFilter(config?: LocationFilterConfig): (location: string) => boolean {
-    const positiveKeywords = config?.positive?.map(k => k.toLowerCase()) ?? [];
-    const negativeKeywords = config?.negative?.map(k => k.toLowerCase()) ?? [];
-    const allowRemote = config?.remote !== false; // default: allow remote
-
-    return (location: string): boolean => {
-        const lower = location.toLowerCase();
-        if (allowRemote && /\b(remote|anywhere|global|worldwide)\b/.test(lower)) return true;
-        if (positiveKeywords.length > 0 && !positiveKeywords.some(k => lower.includes(k))) return false;
-        if (negativeKeywords.some(k => lower.includes(k))) return false;
-        return true;
+function emptyPortalConfig(): PortalConfig {
+    return {
+        scan_history: { recheck_after_days: 7 },
+        tracked_companies: [],
+        search_queries: [],
+        filters: { title_filter: { positive: [], negative: [] } },
     };
 }
 
@@ -368,29 +363,37 @@ export async function reverseAtsScan(opts: ScanAtsOptions = {}): Promise<ScanAts
 
     const date = new Date().toISOString().slice(0, 10);
 
-    // Load portals.yml for filter config
-    let titleFilter: (title: string) => boolean = () => true;
-    let locationFilter: (location: string) => boolean = () => true;
-
+    // Load the same validated configuration every other tier reads.
+    let portalConfig: PortalConfig;
     if (existsSync(PORTALS_PATH)) {
         try {
-            const yaml = await import('js-yaml');
-            const config = yaml.load(readFileSync(PORTALS_PATH, 'utf-8')) as any;
-            titleFilter = buildTitleFilter(config?.title_filter);
-            locationFilter = buildLocationFilter(config?.location_filter);
-            if (!config?.title_filter?.positive?.length) {
-                console.warn(
-                    '⚠️  portals.yml has no title_filter.positive — every fresh posting on every board will match. Consider adding keywords.',
-                );
-            }
+            portalConfig = loadPortalConfig();
         } catch (err: any) {
-            console.warn(`⚠️  Could not parse portals.yml: ${err.message}`);
+            console.warn(`⚠️  Could not load portals.yml: ${err.message}`);
+            portalConfig = emptyPortalConfig();
         }
+    } else {
+        portalConfig = emptyPortalConfig();
+    }
+
+    if (!portalConfig.filters.title_filter?.positive?.length) {
+        console.warn(
+            '⚠️  No title_filter.positive configured — every fresh posting on every board will match. Consider adding keywords.',
+        );
+    }
+
+    // The candidate's own salary/role policy comes from validated config only.
+    const policy: CandidatePolicy = loadCandidatePolicy();
+    if (policy.source === 'none') {
+        for (const warning of policy.warnings) console.warn(`ℹ  ${warning}`);
     }
 
     const { seen, append: markSeen } = loadSeenUrls();
     const ctx = makeHttpCtx();
     const offers: JobOffer[] = [];
+    const roleCounts: Record<RoleRelevance, number> = { priority: 0, not_priority: 0, unknown: 0 };
+    const skipped = { unknownDate: 0, ineligible: 0, duplicate: 0 };
+    const rejectionReasons = new Set<string>();
     let totalCompanies = 0;
     let totalErrors = 0;
 
@@ -413,10 +416,34 @@ export async function reverseAtsScan(opts: ScanAtsOptions = {}): Promise<ScanAts
                 const jobs = await source.provider.fetch(entry, ctx);
                 for (const job of jobs) {
                     if (!job.url || !job.title) continue;
-                    if (!job.postedAt || job.postedAt < cutoff) continue;
-                    if (!titleFilter(job.title)) continue;
-                    if (!locationFilter(job.location ?? '')) continue;
-                    if (seen.has(job.url)) continue;
+
+                    // Unknown posting date: counted, not silently treated as fresh.
+                    if (!job.postedAt) {
+                        skipped.unknownDate++;
+                        continue;
+                    }
+                    if (job.postedAt < cutoff) continue;
+
+                    const verdict = offerEligibility(job, portalConfig);
+                    if (!verdict.passed) {
+                        skipped.ineligible++;
+                        if (verdict.reason && rejectionReasons.size < 20) rejectionReasons.add(verdict.reason);
+                        continue;
+                    }
+
+                    const salary = salaryTargetVerdict(job, policy);
+                    if (!salary.passed) {
+                        skipped.ineligible++;
+                        if (salary.reason && rejectionReasons.size < 20) rejectionReasons.add(salary.reason);
+                        continue;
+                    }
+
+                    if (seen.has(job.url)) {
+                        skipped.duplicate++;
+                        continue;
+                    }
+
+                    roleCounts[roleRelevance(job, policy)]++;
                     markSeen(job.url);
                     offers.push({ ...job, source: `${name}-full` });
                 }
@@ -441,6 +468,9 @@ export async function reverseAtsScan(opts: ScanAtsOptions = {}): Promise<ScanAts
         newMatches: offers.length,
         offers,
         sources: candidateAts,
+        skipped,
+        rejectionReasons: [...rejectionReasons],
+        candidatePolicy: { source: policy.source, warnings: policy.warnings },
     };
 }
 
@@ -499,6 +529,16 @@ export async function scanAts(args: string[] = []): Promise<void> {
     console.log(`Companies scanned:  ${result.totalCompanies}`);
     console.log(`Unreachable boards: ${result.totalErrors}`);
     console.log(`New matches:        ${result.newMatches}`);
+    console.log(`Skipped:            ${result.skipped.ineligible} ineligible, ` +
+        `${result.skipped.duplicate} duplicate, ${result.skipped.unknownDate} without a posting date`);
+
+    if (result.rejectionReasons.length > 0) {
+        console.log('\nWhy postings were rejected:');
+        for (const reason of result.rejectionReasons) console.log(`  - ${reason}`);
+    }
+
+    console.log(`\nCandidate policy: ${result.candidatePolicy.source === 'profile' ? 'config/profile.yml' : 'none (no salary/role policy applied)'}`);
+    for (const warning of result.candidatePolicy.warnings) console.log(`  ℹ  ${warning}`);
 
     if (result.offers.length === 0) {
         console.log('\nNothing new.');
