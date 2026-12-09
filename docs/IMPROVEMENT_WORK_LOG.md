@@ -407,6 +407,25 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Liveness closes only on positive evidence, retries on a schedule, and reports its own coverage.
 - Proven: 360 passed with PostgreSQL; migration 0004 applied.
 
+
+### 2026-12-09 — W37 (verified)
+
+- Found and fixed a real defect: on Windows every archiving run failed, because GNU tar read an absolute "C:\\..." argument as a remote host spec. tar is now invoked with the working directory set and only relative paths in argv.
+- Archive manifests are versioned (v2) and record the archive's sha256, its size and a per-shard sha256, so a stored archive can be proven later.
+- The archiver now verifies what it wrote — checksum, size and the exact member list from `tar -tzf` — BEFORE any original is deleted; a failed verification deletes the partial archive and keeps the originals.
+- An existing archive is never overwritten: the run refuses, reports an error and keeps the originals. Archive and manifest are sealed read-only after a successful verification.
+- Manifest paths are recorded relative to the storage root (no `..` segments, portable) and restore refuses any manifest member that could escape the target directory.
+- Added verifyStoredArchive(), verifyAllArchives(), collectArchives() and restoreArchive(): a restore re-verifies first, refuses on any doubt, writes nothing when refused, and then compares every restored file against its recorded checksum.
+- New maintenance commands --archive-verify and --archive-restore (with --to <dir> and --dry-run); the inventory now states how many archives have no checksum instead of implying all are proven.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 367 passed, 0 failed, 0 skipped across 52 suites; tsc=0.
+- archiveIntegrity suite (7): a tar missing a member is not trustworthy; a changed archive, wrong size or an unchecksummed legacy manifest is rejected; a restore plan refuses on verification failure and on a member escaping the target dir and reports existing targets; sealed mode is read-only; tar listing parsing handles './' prefixes, CRLF, directories and blanks; source guard that verification precedes deletion, archives are sealed, versioned and checksummed, and an existing archive is never overwritten; and a real round-trip that creates an archive from two shards, verifies it, dry-runs (writing nothing), restores it byte-for-byte, then tampers with the archive and proves both verification and restore refuse it.
+
+- Archives are checksummed, sealed, verified before deletion, and restorable only when provably intact.
+- Also fixes: archiving on Windows previously failed outright.
+- Proven: 367 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

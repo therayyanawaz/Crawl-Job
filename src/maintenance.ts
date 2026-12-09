@@ -32,12 +32,13 @@
 
 import './config/env.js'; // validate configuration before any command logic
 import 'dotenv/config';
-import { archiveOldDatasets, listArchives } from './utils/archive.js';
+import { archiveOldDatasets, listArchives, restoreArchive, verifyAllArchives } from './utils/archive.js';
 import { cleanupArchives, printStorageUsage, validateRetentionDays, InvalidRetentionError } from './utils/cleanup.js';
 import { uploadAllPendingArchives } from './utils/cloudUpload.js';
 import { reverifyStaleJobs, printLivenessReport } from './utils/livenessChecker.js';
 import { generateMonitorReport, printMonitorReport } from './utils/reportGenerator.js';
 import { reconcileAll } from './utils/reconcilePipeline.js';
+import * as path from 'node:path';
 import { log } from 'crawlee';
 import { isDirectExecution } from './utils/entrypoint.js';
 
@@ -46,6 +47,15 @@ import { isDirectExecution } from './utils/entrypoint.js';
 const args = process.argv.slice(2);
 const command = args[0] ?? '--help';
 const dryRun = args.includes('--dry-run') || args.includes('--preview');
+
+/** Reads `--flag value` or `--flag=value`, returning null when absent. */
+function valueOfFlag(flag: string): string | null {
+    const eq = args.find((a) => a.startsWith(flag + '='));
+    if (eq) return eq.slice(flag.length + 1);
+    const idx = args.indexOf(flag);
+    if (idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith('--')) return args[idx + 1];
+    return null;
+}
 const daysArgRaw = (() => {
     const i = args.indexOf('--days');
     return i !== -1 ? (args[i + 1] ?? '') : null;
@@ -158,6 +168,44 @@ async function main(): Promise<void> {
         case '--liveness:report':
         case 'liveness:report': {
             await printLivenessReport();
+            break;
+        }
+
+        // ── archive:verify ──────────────────────────────────────────────────
+        case '--archive-verify':
+        case 'archive:verify': {
+            log.info('[Maintenance] Command: verify stored archives');
+            const verification = await verifyAllArchives();
+            if (verification.failed > 0) {
+                log.error(`[Maintenance] ✗ ${verification.failed} archive(s) failed verification`);
+                process.exitCode = 1;
+            } else {
+                log.info(`[Maintenance] ✓ ${verification.checked} archive(s) verified`);
+            }
+            break;
+        }
+
+        // ── archive:restore ─────────────────────────────────────────────────
+        case '--archive-restore':
+        case 'archive:restore': {
+            const target = valueOfFlag('--to') ?? path.join(process.cwd(), 'storage', 'datasets', 'default');
+            const archivePath = args.find((a) => a && !a.startsWith('--') && a !== target && a.endsWith('.tar.gz'));
+            if (!archivePath) {
+                log.error('[Maintenance] archive:restore needs the path of a .tar.gz archive (and optionally --to <dir>)');
+                process.exitCode = 2;
+                break;
+            }
+            const restored = await restoreArchive(archivePath, { targetDir: target, dryRun });
+            if (!restored.ok) {
+                log.error(`[Maintenance] ✗ restore refused or incomplete: ${restored.refused ?? restored.problems.join('; ')}`);
+                process.exitCode = 1;
+                break;
+            }
+            if (dryRun) {
+                log.info(`[Maintenance] DRY-RUN: would restore ${archivePath} into ${target}`);
+            } else {
+                log.info(`[Maintenance] ✓ restored ${restored.restored.length} file(s) into ${target}`);
+            }
             break;
         }
 

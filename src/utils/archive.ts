@@ -54,6 +54,7 @@ import { validateRetentionDays } from './retention.js';
 
 const execFileAsync = promisify(execFile);
 import { scrubbedEnv } from './redact.js';
+import { MANIFEST_VERSION, SEALED_MODE, manifestPathFor, parseTarMembers, planRestore, sha256File, verifyArchive } from './archiveIntegrity.js';
 import 'dotenv/config';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
@@ -69,12 +70,18 @@ export interface ArchiveManifestEntry {
     sizeBytes: number;
     recordCount: number;
     mtimeIso: string;
+    /** W37: checksum of the original shard, so a restore can be proven exact. */
+    sha256?: string;
 }
 
 export interface ArchiveManifest {
+    /** W37: 1 = legacy (no checksum), 2 = checksummed and verified before deletion. */
+    manifestVersion: number;
     createdAt: string;
     archivePath: string;
     archiveSizeBytes: number;
+    /** W37: sha256 of the archive file itself. */
+    archiveSha256: string;
     compressionRatio: string;
     totalRecords: number;
     totalOriginalBytes: number;
@@ -129,6 +136,26 @@ function humanSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1_048_576) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / 1_048_576).toFixed(2)} MB`;
+}
+
+/**
+ * Runs the system tar with cwd set and only relative paths in argv.
+ * GNU tar reads "C:\\..." as a remote host spec, so an absolute Windows path
+ * made every archive fail with "Cannot connect to C:" — the paths are made
+ * relative to the working directory instead.
+ */
+async function runTar(cwd: string, args: string[]): Promise<{ stdout: string }> {
+    const result = await execFileAsync('tar', args, {
+        cwd,
+        maxBuffer: 50 * 1024 * 1024,
+        env: scrubbedEnv(),
+    });
+    return { stdout: String(result.stdout ?? '') };
+}
+
+/** Path of `to` expressed relative to `from`, so tar never sees a drive letter. */
+function relativeTarPath(from: string, to: string): string {
+    return path.relative(from, to).split(path.sep).join('/');
 }
 
 // ─── Main Export ──────────────────────────────────────────────────────────────
@@ -209,16 +236,19 @@ export async function archiveOldDatasets(
         const lastNum = path.basename(shards[shards.length - 1]).replace('.json', '');
         const archiveName = `${dayKey}_jobs_${firstNum}-${lastNum}.tar.gz`;
         const archivePath = path.join(archiveDir, archiveName);
-        const manifestPath = archivePath.replace('.tar.gz', '.manifest.json');
+        const manifestPath = manifestPathFor(archivePath);
 
         // Gather metadata before archiving
         const entries: ArchiveManifestEntry[] = shards.map((fp) => {
             const stat = fs.statSync(fp);
             return {
-                originalPath: path.relative(process.cwd(), fp),
+                // W37: recorded relative to the storage root, not the cwd, so
+                // the manifest never embeds "..\.." and stays portable.
+                originalPath: path.relative(STORAGE_DIR, fp).split(path.sep).join('/'),
                 sizeBytes: stat.size,
                 recordCount: countRecords(fp),
                 mtimeIso: stat.mtime.toISOString(),
+                sha256: sha256File(fp),
             };
         });
 
@@ -238,43 +268,85 @@ export async function archiveOldDatasets(
             continue;
         }
 
-        // Create archive directory
+        // W37: an archive is immutable. If one already exists for this day the
+        // originals stay where they are rather than being dropped into a file
+        // that would silently replace it.
         fs.mkdirSync(archiveDir, { recursive: true });
+        if (fs.existsSync(archivePath)) {
+            log.error(
+                `[Archive] Refusing to overwrite existing archive ${path.relative(process.cwd(), archivePath)} — ` +
+                'originals were kept.',
+            );
+            result.errors++;
+            continue;
+        }
 
         // Build tar.gz using the system `tar` binary — zero npm dependencies.
         // Equivalent: tar -czf archivePath -C DATASET_DIR shard1.json shard2.json ...
         try {
-            await execFileAsync(
-                'tar',
-                [
-                    '-czf', archivePath,
-                    '-C', DATASET_DIR,
-                    ...shards.map((fp) => path.basename(fp)),
-                ],
-                { maxBuffer: 50 * 1024 * 1024, env: scrubbedEnv() }   // 50 MB stdout buffer — safe for log lines
-            );
+            await runTar(DATASET_DIR, [
+                '-czf', relativeTarPath(DATASET_DIR, archivePath),
+                ...shards.map((fp) => path.basename(fp)),
+            ]);
         } catch (err: any) {
             log.error(`[Archive] tar.create failed for ${archivePath}: ${err.message}`);
             result.errors++;
             continue; // Skip this day — original files remain untouched
         }
 
-        // Measure compressed size
+        // Measure compressed size and checksum the archive
         const archiveStat = fs.statSync(archivePath);
         const archiveSizeBytes = archiveStat.size;
         const savedBytes = totalOriginalBytes - archiveSizeBytes;
+        const archiveSha256 = sha256File(archivePath);
 
         // Write manifest
         const manifest: ArchiveManifest = {
+            manifestVersion: MANIFEST_VERSION,
             createdAt: new Date().toISOString(),
             archivePath: path.relative(process.cwd(), archivePath),
             archiveSizeBytes,
+            archiveSha256,
             compressionRatio: `${((1 - archiveSizeBytes / totalOriginalBytes) * 100).toFixed(1)}%`,
             totalRecords,
             totalOriginalBytes,
             files: entries,
         };
+
+        // W37: prove the archive before the originals are deleted. A tar that
+        // exits 0 can still be truncated or miss a member; deleting first and
+        // discovering that later loses the data for good.
+        let tarMembers: string[] = [];
+        try {
+            const listed = await runTar(path.dirname(archivePath), ['-tzf', path.basename(archivePath)]);
+            tarMembers = parseTarMembers(listed.stdout);
+        } catch (err: any) {
+            log.error(`[Archive] Could not list ${archivePath}: ${err.message} — originals kept.`);
+            try { fs.unlinkSync(archivePath); } catch { /* best effort */ }
+            result.errors++;
+            continue;
+        }
+
+        const verification = verifyArchive({
+            manifest,
+            archiveSha256: sha256File(archivePath),
+            archiveSizeBytes: fs.statSync(archivePath).size,
+            tarMembers,
+        });
+        if (!verification.ok) {
+            log.error(`[Archive] Verification failed for ${archivePath}: ${verification.problems.join('; ')} — originals kept.`);
+            try { fs.unlinkSync(archivePath); } catch { /* best effort */ }
+            result.errors++;
+            continue;
+        }
+
         fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+
+        // Seal both files: read-only, so a later write cannot silently edit a
+        // record of data that no longer exists anywhere else.
+        for (const file of [archivePath, manifestPath]) {
+            try { fs.chmodSync(file, SEALED_MODE); } catch { /* best effort on Windows */ }
+        }
 
         log.info(
             `[Archive] ✓ Created ${path.relative(process.cwd(), archivePath)} ` +
@@ -305,6 +377,147 @@ export async function archiveOldDatasets(
     );
 
     return result;
+}
+
+// ─── Verify and restore (W37) ───────────────────────────────────────────────
+
+export interface ArchiveVerification {
+    archivePath: string;
+    ok: boolean;
+    problems: string[];
+    manifestPath: string | null;
+}
+
+/**
+ * Checks an existing archive against its manifest: checksum, size and members.
+ * An archive that fails here is reported, never repaired or deleted.
+ */
+export async function verifyStoredArchive(archivePath: string): Promise<ArchiveVerification> {
+    const manifestPath = manifestPathFor(archivePath);
+    const problems: string[] = [];
+    if (!fs.existsSync(archivePath)) {
+        return { archivePath, ok: false, problems: ['archive file is missing'], manifestPath: null };
+    }
+    if (!fs.existsSync(manifestPath)) {
+        return { archivePath, ok: false, problems: ['manifest is missing, so contents cannot be verified'], manifestPath: null };
+    }
+    let manifest: ArchiveManifest;
+    try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+    } catch (err: any) {
+        return { archivePath, ok: false, problems: [`manifest is unreadable: ${err.message}`], manifestPath };
+    }
+    let members: string[] = [];
+    try {
+        const listed = await runTar(path.dirname(archivePath), ['-tzf', path.basename(archivePath)]);
+        members = parseTarMembers(listed.stdout);
+    } catch (err: any) {
+        problems.push(`archive cannot be listed: ${err.message}`);
+    }
+    const outcome = verifyArchive({
+        manifest,
+        archiveSha256: sha256File(archivePath),
+        archiveSizeBytes: fs.statSync(archivePath).size,
+        tarMembers: members,
+    });
+    return { archivePath, ok: outcome.ok && problems.length === 0, problems: [...problems, ...outcome.problems], manifestPath };
+}
+
+/**
+ * Verifies every stored archive. Read-only: nothing is repaired or removed.
+ */
+export async function verifyAllArchives(): Promise<{ checked: number; failed: number; results: ArchiveVerification[] }> {
+    const archives = collectArchives();
+    const results: ArchiveVerification[] = [];
+    for (const archivePath of archives) {
+        const result = await verifyStoredArchive(archivePath);
+        results.push(result);
+        const rel = path.relative(process.cwd(), archivePath);
+        if (result.ok) {
+            log.info(`[Archive] ✓ ${rel}`);
+        } else {
+            log.error(`[Archive] ✗ ${rel} — ${result.problems.join('; ')}`);
+        }
+    }
+    return { checked: archives.length, failed: results.filter((r) => !r.ok).length, results };
+}
+
+/** Every .tar.gz under the archives root. */
+export function collectArchives(): string[] {
+    const found: string[] = [];
+    const walk = (dir: string) => {
+        if (!fs.existsSync(dir)) return;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (entry.isFile() && entry.name.endsWith('.tar.gz')) found.push(full);
+        }
+    };
+    walk(ARCHIVES_ROOT);
+    return found.sort();
+}
+
+export interface RestoreResult {
+    ok: boolean;
+    archivePath: string;
+    targetDir: string;
+    restored: string[];
+    refused: string | null;
+    problems: string[];
+}
+
+/**
+ * Restores an archive only after proving it, and proves the restored bytes
+ * against the manifest. A refused restore writes nothing.
+ */
+export async function restoreArchive(
+    archivePath: string,
+    options: { targetDir: string; dryRun?: boolean } = { targetDir: DATASET_DIR },
+): Promise<RestoreResult> {
+    const targetDir = options.targetDir;
+    const verification = await verifyStoredArchive(archivePath);
+    const manifest: ArchiveManifest = verification.manifestPath
+        ? JSON.parse(fs.readFileSync(verification.manifestPath, 'utf-8'))
+        : { manifestVersion: 0, files: [], createdAt: '', archivePath, archiveSizeBytes: 0, archiveSha256: '', compressionRatio: '', totalRecords: 0, totalOriginalBytes: 0 };
+    const existingNames = fs.existsSync(targetDir) ? fs.readdirSync(targetDir) : [];
+    const plan = planRestore({
+        verification: {
+            ok: verification.ok,
+            problems: verification.problems,
+            members: { expected: [], missing: [], extra: [] },
+        },
+        manifest,
+        targetDir,
+        existingNames,
+    });
+    if (!plan.ok) {
+        return { ok: false, archivePath, targetDir, restored: [], refused: plan.refused ?? 'restore refused', problems: verification.problems };
+    }
+    if (options.dryRun) {
+        return { ok: true, archivePath, targetDir, restored: [], refused: null, problems: [] };
+    }
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    await runTar(targetDir, ['-xzf', relativeTarPath(targetDir, archivePath)]);
+
+    // A restore that writes different bytes than the manifest recorded is a
+    // failed restore, however successful tar looked.
+    const problems: string[] = [];
+    const restored: string[] = [];
+    for (const entry of manifest.files) {
+        const name = entry.originalPath.replace(/\\/g, '/').split('/').pop() ?? '';
+        const restoredPath = path.join(targetDir, name);
+        if (!fs.existsSync(restoredPath)) {
+            problems.push(`${name} was not restored`);
+            continue;
+        }
+        if (entry.sha256 && sha256File(restoredPath) !== entry.sha256) {
+            problems.push(`${name} does not match its recorded checksum`);
+            continue;
+        }
+        restored.push(name);
+    }
+    return { ok: problems.length === 0, archivePath, targetDir, restored, refused: null, problems };
 }
 
 /**
@@ -341,11 +554,15 @@ export function listArchives(): void {
     console.log('│ Archive              │ Records      │ Size         │ Savings                │');
     console.log('├──────────────────────┼──────────────┼──────────────┼────────────────────────┤');
 
+    let unverified = 0;
     for (const mp of manifests.sort()) {
         const m: ArchiveManifest = JSON.parse(fs.readFileSync(mp, 'utf-8'));
         totalRecords += m.totalRecords;
         totalBytes += m.archiveSizeBytes;
         const name = path.basename(mp).replace('.manifest.json', '').slice(0, 20);
+        // W37: an archive without a checksum predates verification, and the
+        // inventory says so instead of implying everything here is proven.
+        if (!m.archiveSha256) unverified++;
         console.log(
             `│ ${name.padEnd(20)} │ ${String(m.totalRecords).padEnd(12)} │ ` +
             `${humanSize(m.archiveSizeBytes).padEnd(12)} │ ${m.compressionRatio.padEnd(22)} │`
@@ -357,5 +574,13 @@ export function listArchives(): void {
         `│ ${'TOTAL'.padEnd(20)} │ ${String(totalRecords).padEnd(12)} │ ` +
         `${humanSize(totalBytes).padEnd(12)} │ ${String(manifests.length) + ' archives'.padEnd(22)} │`
     );
-    console.log('└──────────────────────┴──────────────┴──────────────┴────────────────────────┘\n');
+    console.log('└──────────────────────┴──────────────┴──────────────┴────────────────────────┘');
+    if (unverified > 0) {
+        console.log(
+            `\n⚠  ${unverified} archive(s) have no recorded checksum. They were created before ` +
+            'verification existed; run --archive-verify to check them now.\n',
+        );
+    } else {
+        console.log('\nAll archives record a checksum; run --archive-verify to re-check them.\n');
+    }
 }
