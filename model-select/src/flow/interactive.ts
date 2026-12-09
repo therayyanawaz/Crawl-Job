@@ -119,8 +119,13 @@ async function promptAndValidateApiKey(provider: ProviderDefinition): Promise<st
     const validationSpinner = ora("Verifying API key with provider...").start();
     const validation = await validateApiKey(provider.id, enteredKey);
 
-    if (validation.valid) {
-      validationSpinner.succeed(validation.message);
+    if (validation.state !== "rejected") {
+      if (validation.state === "verified") {
+        validationSpinner.succeed(validation.message);
+      } else {
+        validationSpinner.warn(validation.message);
+      }
+
       return enteredKey;
     }
 
@@ -195,8 +200,12 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
 
             if (saveEnvAnswer.shouldSaveEnvKey) {
               const saveSpinner = ora("Saving API key...").start();
-              await saveProviderApiKey(provider.id, resolvedApiKey, profile);
-              saveSpinner.succeed("API key saved.");
+              const saveResult = await saveProviderApiKey(provider.id, resolvedApiKey, profile);
+              if (saveResult.ok) {
+                saveSpinner.succeed(`API key saved (${saveResult.storage} storage).`);
+              } else {
+                saveSpinner.fail(saveResult.message);
+              }
             }
           }
         }
@@ -243,8 +252,12 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
 
             if (saveKeyAnswer.shouldSaveKey) {
               const saveSpinner = ora("Saving API key...").start();
-              await saveProviderApiKey(provider.id, resolvedApiKey, profile);
-              saveSpinner.succeed("API key saved.");
+              const saveResult = await saveProviderApiKey(provider.id, resolvedApiKey, profile);
+              if (saveResult.ok) {
+                saveSpinner.succeed(`API key saved (${saveResult.storage} storage).`);
+              } else {
+                saveSpinner.fail(saveResult.message);
+              }
             }
           }
         }
@@ -305,8 +318,14 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
       if (nextActionAnswer.nextAction === "Export config as .env snippet") {
         const exportSpinner = ora("Exporting .env snippet...").start();
         const exportKey = provider.authType === "api_key" ? resolvedApiKey : null;
-        const outputPath = exportEnvSnippet(model.id, provider.authEnvVar, exportKey);
-        exportSpinner.succeed(`Exported configuration to ${outputPath}`);
+
+        try {
+          const outputPath = exportEnvSnippet(model.id, provider.authEnvVar, exportKey);
+          exportSpinner.succeed(`Exported configuration to ${outputPath}`);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Unknown error";
+          exportSpinner.fail(`Could not export configuration: ${message}`);
+        }
       }
 
       if (nextActionAnswer.nextAction === "Start over") {

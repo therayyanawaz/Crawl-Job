@@ -26,9 +26,14 @@ export async function runProfilesDeleteCommand(name: string): Promise<void> {
     }
 
     const spinner = ora(`Deleting profile "${profileName}"...`).start();
-    const deleted = await deleteProfile(profileName);
+    const result = await deleteProfile(profileName);
 
-    if (!deleted) {
+    if (!result.ok) {
+      spinner.fail(result.message ?? `Profile "${profileName}" could not be deleted.`);
+      return;
+    }
+
+    if (!result.deleted) {
       spinner.fail(`Profile "${profileName}" does not exist.`);
       return;
     }

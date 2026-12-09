@@ -20,7 +20,16 @@ export async function runClearCommand(profile: string): Promise<void> {
     }
 
     const spinner = ora(`Clearing saved configuration for profile "${profile}"...`).start();
-    await clearProfileConfig(profile);
+    const result = await clearProfileConfig(profile);
+
+    if (!result.ok) {
+      spinner.fail(`Profile "${profile}" is only partly cleared.`);
+      for (const failure of result.failures) {
+        console.log(chalk.red(`  - ${failure}`));
+      }
+      return;
+    }
+
     spinner.succeed(`Saved configuration for profile "${profile}" has been cleared.`);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";

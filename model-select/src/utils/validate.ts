@@ -1,6 +1,15 @@
 import { getProviderById } from "../data/providers.js";
 
+export type ValidationState =
+  | "verified"
+  | "rejected"
+  | "rate_limited"
+  | "unverified"
+  | "not_required";
+
 export interface ApiKeyValidationResult {
+  state: ValidationState;
+  /** Kept for callers that only need "safe to keep using". Never means verified. */
   valid: boolean;
   message: string;
 }
@@ -83,30 +92,58 @@ const VALIDATION_CONFIG: Record<string, ValidationRequestConfig> = {
 
 function getStatusResult(status: number): ApiKeyValidationResult {
   if (status === 200 || status === 201) {
-    return { valid: true, message: "✔ Key verified successfully" };
+    return { state: "verified", valid: true, message: "✔ Key verified successfully" };
   }
 
   if (status === 401 || status === 403) {
-    return { valid: false, message: "✘ Invalid key — authentication rejected by provider" };
+    return {
+      state: "rejected",
+      valid: false,
+      message: "✘ Invalid key — authentication rejected by provider"
+    };
   }
 
   if (status === 429) {
-    return { valid: true, message: "⚠ Rate limited — key appears valid but rate limit hit" };
+    return {
+      state: "rate_limited",
+      valid: false,
+      message: "⚠ Rate limited — the key could not be verified, and it is not marked valid"
+    };
   }
 
-  return { valid: false, message: `✘ Key validation failed with HTTP ${status}` };
+  return {
+    state: "unverified",
+    valid: false,
+    message: `⚠ Provider answered HTTP ${status}; the key is stored as unverified`
+  };
 }
 
 export async function validateApiKey(providerId: string, apiKey: string): Promise<ApiKeyValidationResult> {
   const provider = getProviderById(providerId);
 
-  if (provider?.authType === "none") {
-    return { valid: true, message: "Key format accepted (validation not available for this provider)" };
+  if (!provider) {
+    return {
+      state: "rejected",
+      valid: false,
+      message: `✘ Unknown provider "${providerId}" — nothing was saved`
+    };
+  }
+
+  if (provider.authType === "none") {
+    return {
+      state: "not_required",
+      valid: true,
+      message: "No key required for this provider (local server)"
+    };
   }
 
   const config = VALIDATION_CONFIG[providerId];
   if (!config) {
-    return { valid: true, message: "Key format accepted (validation not available for this provider)" };
+    return {
+      state: "unverified",
+      valid: false,
+      message: "⚠ No verification endpoint is known for this provider; the key stays unverified"
+    };
   }
 
   const abortController = new AbortController();
@@ -124,8 +161,9 @@ export async function validateApiKey(providerId: string, apiKey: string): Promis
     return getStatusResult(response.status);
   } catch {
     return {
-      valid: true,
-      message: "⚠ Could not reach provider — check your internet connection. Key accepted anyway."
+      state: "unverified",
+      valid: false,
+      message: "⚠ Could not reach the provider; the key is stored as unverified, not as valid"
     };
   } finally {
     clearTimeout(timeout);
