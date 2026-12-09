@@ -1,41 +1,13 @@
 /**
  * src/extractors/linkedin.ts
  *
- * Handles two distinct page types for LinkedIn public job search:
- *
- *   LINKEDIN_HUB    → /jobs/search/?keywords=...  (public search results)
- *                     Extracts job IDs → builds direct detail URLs → enqueues.
- *                     Does NOT follow the SPA anchor tags (login wall bypass).
- *
+ * Handles two page types for LinkedIn public job search:
+ *   LINKEDIN_HUB    → /jobs/search/?keywords=...
  *   LINKEDIN_DETAIL → /jobs/view/<id>/
- *                     Extracts title, company, location, description, seniority.
  *
- * KEY CHALLENGES ON LINKEDIN
- * ───────────────────────────
- * 1. LOGIN WALL BYPASS: LinkedIn shows public results but the <a> tags inside
- *    cards point to the SPA route which triggers a login redirect. We instead:
- *      a) Read the job ID from `data-entity-urn` or extract it from the href.
- *      b) Construct https://linkedin.com/jobs/view/<id>/ directly.
- *      c) Navigate to that URL — it loads the full job without login.
- *    This gives us the full description that the card doesn't contain.
- *
- * 2. DATADOME: LinkedIn uses Datadome fingerprinting in addition to internal
- *    bot scoring. The main.ts pre-navigation hook enforces 8-second delays.
- *    We add extra defences here:
- *      a) A scroll after load (human reading simulation).
- *      b) No rapid element clicks — we extract text only.
- *      c) maxConcurrentPerDomain=1 (set in rateLimits.ts) ensures we never
- *         open two LinkedIn tabs simultaneously.
- *
- * 3. INFINITE SCROLL vs PAGINATION: LinkedIn's public search does NOT truly
- *    infinite-scroll — it paginates with ?start=N. Scrolling to the bottom
- *    in a real browser triggers a fetch for the next batch, but headless
- *    Playwright doesn't need this: the next batch is immediately available
- *    at the next ?start URL. We skip the scroll-to-load approach entirely
- *    and use URL-based pagination — simpler and CPU-efficient.
- *
- * 4. RESULT CAP: LinkedIn shows at most 100 public results (4 pages of 25)
- *    before enforcing login. We cap at MAX_LINKEDIN_PAGES = 4.
+ * W20: outcomes are explicit. An authwall is `blocked`, not "no jobs". A detail
+ * page is read from structured data first. Hub cards keep a job id only when one
+ * is present; a card without an id is counted as skipped.
  */
 
 import type { PlaywrightCrawlingContext } from 'crawlee';
@@ -44,105 +16,87 @@ import {
     extractLinkedInJobId,
     buildLinkedInDetailUrl,
 } from '../config/linkedin.js';
+import {
+    classifyPageSignals,
+    completedDetail,
+    failedDetail,
+    hubOutcome,
+    readEvidence,
+} from './outcome.js';
+import type { DetailOutcome, HubOutcome } from './outcome.js';
+import { readStructuredJob } from './structured.js';
 
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-/** Max pages per search query (25/page × 4 = 100 results). */
 const MAX_LINKEDIN_PAGES = 4;
 const LINKEDIN_PAGE_SIZE = 25;
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/**
- * Gentle downward scroll — makes the page interaction look human.
- * Purely JavaScript scrollTo, no GPU dependency.
- */
 async function gentleScroll(page: PlaywrightCrawlingContext['page']): Promise<void> {
-    await page.evaluate(() => {
-        window.scrollTo({ top: 600 + Math.random() * 400, behavior: 'instant' });
-    });
-    await page.waitForTimeout(600 + Math.random() * 300);
+    await page
+        .evaluate(() => window.scrollTo({ top: 600 + Math.random() * 400, behavior: 'instant' }))
+        .catch(() => null);
+    await page.waitForTimeout(400).catch(() => null);
 }
 
-/**
- * Detects LinkedIn-specific block signals:
- *   - "Authwall" redirect (URL contains /authwall)
- *   - "unusual activity" overlay
- *   - Empty job list with a login prompt
- */
-async function isLinkedInBlocked(page: PlaywrightCrawlingContext['page']): Promise<boolean> {
-    const url = page.url();
-    const title = await page.title().catch(() => '');
-
-    if (url.includes('/authwall') || url.includes('/login')) return true;
-
-    const lower = title.toLowerCase();
-    if (lower.includes('linkedin login') || lower.includes('sign in to linkedin')) return true;
-
-    // Check for the login-wall modal that sometimes appears as an overlay
-    const hasLoginWall = await page
-        .locator(LinkedInSelectors.hub.loginWall)
-        .isVisible()
-        .catch(() => false);
-
-    return hasLoginWall;
+/** /jobs/view/<id>/ and /jobs/collections/.../ are different pages. */
+export function isLinkedInDetailUrl(rawUrl: string): boolean {
+    try {
+        return /\/jobs\/view\/\d+/.test(new URL(rawUrl).pathname);
+    } catch {
+        return false;
+    }
 }
 
-// ─── Hub Extractor ────────────────────────────────────────────────────────────
-
-/**
- * Processes a LinkedIn public search page (LINKEDIN_HUB label).
- *
- * Steps:
- *  1. Block / authwall detection.
- *  2. Wait for job card container.
- *  3. Extract job IDs from card attributes.
- *  4. Build and enqueue direct /jobs/view/<id>/ URLs.
- *  5. If not at cap, enqueue the next paginated page.
- */
-export async function extractLinkedInHub(
-    context: PlaywrightCrawlingContext
-): Promise<void> {
+export async function extractLinkedInHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
     const { page, request, enqueueLinks, log } = context;
+    const url = request.loadedUrl ?? request.url;
 
-    log.info(`[LinkedIn-Hub] Processing: ${request.url}`);
+    log.info(`[LinkedIn-Hub] Processing: ${url}`);
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    // 1. Block detection
-    if (await isLinkedInBlocked(page)) {
-        log.warning(`[LinkedIn-Hub] Auth wall or block detected. Stopping for: ${request.url}`);
-        return;
+    if (signals.blocked) {
+        log.warning(`[LinkedIn-Hub] blocked (${signals.blocked}): ${url}`);
+        return hubOutcome('linkedin', url, evidence, 'blocked', { reason: signals.blocked });
     }
 
-    // 2. Wait for the card list container
     const containerFound = await page
         .waitForSelector(LinkedInSelectors.hub.jobListContainer, { timeout: 15_000 })
         .catch(() => null);
 
     if (!containerFound) {
-        log.warning(`[LinkedIn-Hub] Card container not found on: ${request.url}`);
-        return;
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'the search returned no public results'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'card container missing — layout changed or login wall';
+        log.warning(`[LinkedIn-Hub] ${kind}: ${reason}`);
+        return hubOutcome('linkedin', url, evidence, kind, { reason });
     }
 
-    // Small scroll — triggers any lazy-loaded cards in view
     await gentleScroll(page);
 
-    // 3. Gather all job IDs from the visible cards
     const cardLocator = page.locator(LinkedInSelectors.hub.jobCard);
-    const cardCount = await cardLocator.count().catch(() => 0);
+    const cards = await cardLocator.count().catch(() => 0);
 
-    log.info(`[LinkedIn-Hub] Found ${cardCount} job cards.`);
+    if (cards === 0) {
+        const kind = signals.empty ? 'completed_empty' : 'drift';
+        const reason = signals.empty
+            ? 'the search returned no public results'
+            : 'cards container present but no cards — layout changed';
+        log.warning(`[LinkedIn-Hub] ${kind}: ${reason}`);
+        return hubOutcome('linkedin', url, evidence, kind, { reason });
+    }
 
     const detailUrls: string[] = [];
+    let withoutId = 0;
 
-    for (let i = 0; i < cardCount; i++) {
-        const card = cardLocator.nth(i);
+    for (let index = 0; index < cards; index++) {
+        const card = cardLocator.nth(index);
 
-        // Try data-entity-urn attribute first
         let jobId: string | null = null;
         const urn = await card.getAttribute('data-entity-urn').catch(() => null);
         if (urn) jobId = extractLinkedInJobId(urn);
 
-        // Fallback: extract ID from the <a> href inside the card
         if (!jobId) {
             const href = await card
                 .locator(LinkedInSelectors.hub.jobCardLink)
@@ -152,158 +106,130 @@ export async function extractLinkedInHub(
             if (href) jobId = extractLinkedInJobId(href);
         }
 
-        if (jobId) {
-            detailUrls.push(buildLinkedInDetailUrl(jobId));
-        } else {
-            // Last resort: try reading href from any /jobs/view/ link in the card
-            const fallbackHref = await card
-                .locator('a[href*="/jobs/view/"]')
-                .first()
-                .getAttribute('href')
-                .catch(() => null);
-
-            if (fallbackHref) {
-                const id = extractLinkedInJobId(fallbackHref);
-                if (id) detailUrls.push(buildLinkedInDetailUrl(id));
-            }
-        }
+        if (jobId) detailUrls.push(buildLinkedInDetailUrl(jobId));
+        else withoutId += 1;
     }
 
-    // Deduplicate (same job can appear twice in sponsored + organic results)
     const uniqueUrls = [...new Set(detailUrls)];
-    log.info(`[LinkedIn-Hub] Enqueuing ${uniqueUrls.length} unique detail URLs.`);
-
+    let enqueued = 0;
     if (uniqueUrls.length > 0) {
-        await enqueueLinks({
-            urls: uniqueUrls,
-            label: 'LINKEDIN_DETAIL',
-        });
+        const result = await enqueueLinks({ urls: uniqueUrls, label: 'LINKEDIN_DETAIL' }).catch(() => null);
+        enqueued = result?.processedRequests.length ?? 0;
     }
 
-    // 4. Pagination: determine current page number from ?start param
+    log.info(`[LinkedIn-Hub] ${cards} card(s), ${enqueued} detail URL(s), ${withoutId} without an id.`);
+
     let currentStart = 0;
     try {
-        currentStart = Number(new URL(request.url).searchParams.get('start') ?? '0');
-    } catch { /* ignore malformed URL */ }
-
-    const currentPage = Math.floor(currentStart / LINKEDIN_PAGE_SIZE) + 1;
-
-    if (currentPage >= MAX_LINKEDIN_PAGES) {
-        log.info(`[LinkedIn-Hub] Page cap (${MAX_LINKEDIN_PAGES}) reached.`);
-        return;
+        currentStart = Number(new URL(url).searchParams.get('start') ?? '0') || 0;
+    } catch {
+        /* malformed URL: treat as the first page */
     }
 
-    // Also stop if the login wall is visible (means no more public results)
+    const currentPage = Math.floor(currentStart / LINKEDIN_PAGE_SIZE) + 1;
+    const capReached = currentPage >= MAX_LINKEDIN_PAGES;
     const wallVisible = await page
         .locator(LinkedInSelectors.hub.loginWall)
         .isVisible()
         .catch(() => false);
 
-    if (wallVisible) {
-        log.info('[LinkedIn-Hub] Login wall visible — no more public results. Stopping.');
-        return;
+    if (!capReached && !wallVisible) {
+        const nextUrl = new URL(url);
+        nextUrl.searchParams.set('start', String(currentStart + LINKEDIN_PAGE_SIZE));
+        await enqueueLinks({ urls: [nextUrl.toString()], label: 'LINKEDIN_HUB' }).catch(() => null);
+    } else if (wallVisible) {
+        log.info('[LinkedIn-Hub] Login wall visible — public results exhausted.');
     }
 
-    // Enqueue next page
-    const nextStart = currentStart + LINKEDIN_PAGE_SIZE;
-    const nextUrl = new URL(request.url);
-    nextUrl.searchParams.set('start', String(nextStart));
-
-    log.info(`[LinkedIn-Hub] Enqueuing next page (start=${nextStart}): ${nextUrl}`);
-    await enqueueLinks({
-        urls: [nextUrl.toString()],
-        label: 'LINKEDIN_HUB',
+    return hubOutcome('linkedin', url, evidence, uniqueUrls.length > 0 ? 'completed' : 'partial', {
+        reason:
+            uniqueUrls.length === 0
+                ? `${cards} card(s) found but none carried a job id`
+                : withoutId > 0
+                  ? `${withoutId} card(s) had no job id`
+                  : undefined,
+        counts: { cards, enqueued, extracted: 0, skipped: withoutId },
+        capReached
     });
 }
 
-// ─── Detail Extractor ─────────────────────────────────────────────────────────
-
-/**
- * Extracts structured job data from a LinkedIn public detail page.
- *
- * URL pattern: https://www.linkedin.com/jobs/view/<numeric-id>/
- * These pages are publicly accessible WITHOUT login when navigated to directly.
- *
- * Returns structured data or null if blocked / essential fields missing.
- */
-export async function extractLinkedInDetail(
-    context: PlaywrightCrawlingContext
-): Promise<{
-    url: string; title: string; company: string; location: string | undefined;
-    description: string; postedDate: string | undefined; jobType: string | undefined;
-    seniority: string | undefined; source: string;
-} | null> {
+export async function extractLinkedInDetail(context: PlaywrightCrawlingContext): Promise<DetailOutcome> {
     const { page, request, log } = context;
+    const url = request.loadedUrl ?? request.url;
 
-    log.info(`[LinkedIn-Detail] Extracting: ${request.url}`);
+    log.info(`[LinkedIn-Detail] Extracting: ${url}`);
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    // Block / authwall check
-    if (await isLinkedInBlocked(page)) {
-        log.warning(`[LinkedIn-Detail] Auth wall detected for: ${request.url}`);
-        return null;
+    if (signals.blocked) {
+        log.warning(`[LinkedIn-Detail] blocked (${signals.blocked}): ${url}`);
+        return failedDetail('linkedin', url, evidence, 'blocked', signals.blocked);
     }
 
-    // Wait for title — the most reliable signal the page has rendered
+    if (!isLinkedInDetailUrl(url)) {
+        return failedDetail('linkedin', url, evidence, 'navigation', 'URL is not a job detail page');
+    }
+
+    const structured = await readStructuredJob(page, 'linkedin');
+    if (structured) {
+        log.info(`[LinkedIn-Detail] read from structured data: ${url}`);
+        return completedDetail('linkedin', url, { ...structured, source: 'linkedin' }, evidence, 'json-ld');
+    }
+
     const titleEl = await page
         .waitForSelector(LinkedInSelectors.detail.title, { timeout: 15_000 })
         .catch(() => null);
 
     if (!titleEl) {
-        log.warning(
-            `[LinkedIn-Detail] Title not found on: ${request.url}. ` +
-            'Possibly an expired posting or geographic restriction.'
-        );
-        return null;
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'posting is closed or removed'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'title selector missing — layout changed or restricted';
+        log.warning(`[LinkedIn-Detail] ${kind}: ${reason}`);
+        return failedDetail('linkedin', url, evidence, kind, reason);
     }
 
-    // Small scroll to trigger lazy-loaded description sections
     await gentleScroll(page);
 
-    // Expand "Show more" in description if present
-    // LinkedIn truncates descriptions with a "See more" button
     const showMoreBtn = page.locator('button[aria-label="Click to expand description"]').first();
     if (await showMoreBtn.isVisible().catch(() => false)) {
         await showMoreBtn.click().catch(() => null);
-        await page.waitForTimeout(600);
+        await page.waitForTimeout(500).catch(() => null);
     }
 
-    const title = await page
-        .locator(LinkedInSelectors.detail.title).first().innerText()
-        .catch(() => '');
+    const title = (await page.locator(LinkedInSelectors.detail.title).first().innerText().catch(() => '')).trim();
+    const company = (await page.locator(LinkedInSelectors.detail.company).first().innerText().catch(() => '')).trim();
+    const location = (await page.locator(LinkedInSelectors.detail.location).first().innerText().catch(() => '')).trim();
+    const description = (await page.locator(LinkedInSelectors.detail.description).first().innerText().catch(() => '')).trim();
+    const postedDate = (await page.locator(LinkedInSelectors.detail.postedDate).first().innerText().catch(() => '')).trim();
+    const jobType = (await page.locator(LinkedInSelectors.detail.jobType).first().innerText().catch(() => '')).trim();
+    const seniority = (await page.locator(LinkedInSelectors.detail.seniority).first().innerText().catch(() => '')).trim();
 
-    const company = await page
-        .locator(LinkedInSelectors.detail.company).first().innerText()
-        .catch(() => '');
+    if (!description) {
+        log.warning(`[LinkedIn-Detail] drift: description selector empty for ${url}`);
+        return failedDetail('linkedin', url, evidence, 'drift', 'description selector empty — layout changed');
+    }
 
-    const location = await page
-        .locator(LinkedInSelectors.detail.location).first().innerText()
-        .catch(() => undefined);
+    const jobId = /\/jobs\/view\/(\d+)/.exec(url)?.[1];
 
-    const description = await page
-        .locator(LinkedInSelectors.detail.description).first().innerText()
-        .catch(() => '');
-
-    const postedDate = await page
-        .locator(LinkedInSelectors.detail.postedDate).first().innerText()
-        .catch(() => undefined);
-
-    const jobType = await page
-        .locator(LinkedInSelectors.detail.jobType).first().innerText()
-        .catch(() => undefined);
-
-    const seniority = await page
-        .locator(LinkedInSelectors.detail.seniority).first().innerText()
-        .catch(() => undefined);
-
-    return {
-        url: request.loadedUrl ?? request.url,
-        title: title.trim(),
-        company: company.trim(),
-        location: location?.trim(),
-        description: description.trim(),
-        postedDate: postedDate?.trim(),
-        jobType: jobType?.trim(),
-        seniority: seniority?.trim(),
-        source: 'linkedin',
-    };
+    return completedDetail(
+        'linkedin',
+        url,
+        {
+            url,
+            title,
+            company: company || 'Unknown Company',
+            location: location || undefined,
+            description,
+            postedDate: postedDate || undefined,
+            jobType: jobType || undefined,
+            seniority: seniority || undefined,
+            platformJobId: jobId,
+            source: 'linkedin',
+            sourceTier: 'headless',
+        },
+        evidence
+    );
 }

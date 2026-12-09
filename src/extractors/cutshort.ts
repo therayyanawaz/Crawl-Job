@@ -1,96 +1,139 @@
 /**
  * src/extractors/cutshort.ts
  *
- * Playwright extractor for Cutshort.io
+ * CUTSHORT_HUB    → search results (detail URLs + next page)
+ * CUTSHORT_DETAIL → individual job
  *
- * CUTSHORT_HUB  → Search results page — enqueues detail URLs + next page
- * CUTSHORT_DETAIL → Individual job page — extracts full job data
- *
- * Cutshort is a startup-focused platform with minimal bot detection.
- * Rate limit: BASE_DELAY_MS = 2000, max concurrency = 2
+ * W20: returns a PageOutcome so an empty page, a block page and a layout change
+ * are distinguishable.
  */
 
 import type { PlaywrightCrawlingContext } from 'crawlee';
 import { CutshortSelectors } from '../config/cutshort.js';
+import {
+    classifyPageSignals,
+    completedDetail,
+    failedDetail,
+    hubOutcome,
+    readEvidence,
+} from './outcome.js';
+import type { DetailOutcome, HubOutcome } from './outcome.js';
+import { readStructuredJob } from './structured.js';
 
 const MAX_PAGES = 5;
 
-async function isCutshortBlocked(page: PlaywrightCrawlingContext['page']): Promise<boolean> {
-    const title = await page.title().catch(() => '');
-    const lower = title.toLowerCase();
-    return lower.includes('access denied') || lower.includes('blocked') || lower.includes('captcha');
-}
-
-export async function extractCutshortHub(context: PlaywrightCrawlingContext): Promise<void> {
+export async function extractCutshortHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
     const { page, request, enqueueLinks, log } = context;
-    log.info(`[Cutshort-Hub] Processing: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    if (await isCutshortBlocked(page)) {
-        log.warning(`[Cutshort-Hub] BLOCKED: ${request.url}`);
-        return;
+    log.info(`[Cutshort-Hub] Processing: ${url}`);
+    if (signals.blocked) {
+        return hubOutcome('cutshort', url, evidence, 'blocked', { reason: signals.blocked });
     }
 
-    await page.waitForSelector(CutshortSelectors.hub.jobCard, { timeout: 15_000 }).catch(() => null);
-    await page.waitForTimeout(1000 + Math.random() * 500);
+    const container = await page
+        .waitForSelector(CutshortSelectors.hub.jobCard, { timeout: 15_000 })
+        .catch(() => null);
+    await page.waitForTimeout(800).catch(() => null);
 
-    const cardCount = await page.locator(CutshortSelectors.hub.jobCard).count().catch(() => 0);
-    log.info(`[Cutshort-Hub] Found ${cardCount} job cards`);
+    const cards = await page.locator(CutshortSelectors.hub.jobCard).count().catch(() => 0);
 
-    if (cardCount === 0) {
-        log.info('[Cutshort-Hub] No cards found — end of results');
-        return;
+    if (!container || cards === 0) {
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'the search returned no results'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'job cards missing — layout changed';
+        log.warning(`[Cutshort-Hub] ${kind}: ${reason}`);
+        return hubOutcome('cutshort', url, evidence, kind, { reason, counts: { cards } });
     }
 
-    const enqueued = await enqueueLinks({
+    const enqueuedResult = await enqueueLinks({
         selector: CutshortSelectors.hub.jobLink,
         label: 'CUTSHORT_DETAIL',
-        strategy: 'same-hostname',
-    });
-    log.info(`[Cutshort-Hub] Enqueued ${enqueued.processedRequests.length} detail URLs`);
+        strategy: 'same-hostname'
+    }).catch(() => null);
+    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
 
-    // Pagination
-    const currentUrl = new URL(request.url);
-    const currentPage = Number(currentUrl.searchParams.get('page') ?? '1');
-    if (currentPage < MAX_PAGES) {
+    const currentUrl = new URL(url);
+    const currentPage = Number(currentUrl.searchParams.get('page') ?? '1') || 1;
+    const capReached = currentPage >= MAX_PAGES;
+
+    if (!capReached) {
         currentUrl.searchParams.set('page', String(currentPage + 1));
-        await enqueueLinks({ urls: [currentUrl.toString()], label: 'CUTSHORT_HUB' });
-        log.info(`[Cutshort-Hub] Enqueued page ${currentPage + 1}`);
+        await enqueueLinks({ urls: [currentUrl.toString()], label: 'CUTSHORT_HUB' }).catch(() => null);
     }
+
+    log.info(`[Cutshort-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);
+
+    return hubOutcome('cutshort', url, evidence, enqueued > 0 ? 'completed' : 'partial', {
+        reason: enqueued === 0 ? `${cards} card(s) found but no detail link was usable` : undefined,
+        counts: { cards, enqueued, extracted: 0, skipped: Math.max(0, cards - enqueued) },
+        capReached
+    });
 }
 
 export async function extractCutshortDetail(
     context: PlaywrightCrawlingContext
-): Promise<{
-    url: string; title: string; company: string; location: string | undefined;
-    description: string; experience: string | undefined; jobType: string | undefined;
-    source: string; sourceTier: string;
-} | null> {
+): Promise<DetailOutcome> {
     const { page, request, log } = context;
-    log.info(`[Cutshort-Detail] Extracting: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    if (await isCutshortBlocked(page)) {
-        log.warning(`[Cutshort-Detail] BLOCKED: ${request.url}`);
-        return null;
+    log.info(`[Cutshort-Detail] Extracting: ${url}`);
+    if (signals.blocked) {
+        return failedDetail('cutshort', url, evidence, 'blocked', signals.blocked);
     }
 
-    await page.waitForSelector(CutshortSelectors.detail.title, { timeout: 12_000 }).catch(() => null);
+    const structured = await readStructuredJob(page, 'cutshort');
+    if (structured) {
+        return completedDetail('cutshort', url, { ...structured, source: 'cutshort' }, evidence, 'json-ld');
+    }
 
-    const title = await page.locator(CutshortSelectors.detail.title).first().innerText().catch(() => '');
-    const company = await page.locator(CutshortSelectors.detail.company).first().innerText().catch(() => '');
-    const location = await page.locator(CutshortSelectors.detail.location).first().innerText().catch(() => undefined);
-    const description = await page.locator(CutshortSelectors.detail.description).first().innerText().catch(() => '');
-    const experience = await page.locator(CutshortSelectors.detail.experience).first().innerText().catch(() => undefined);
-    const jobType = await page.locator(CutshortSelectors.detail.jobType).first().innerText().catch(() => undefined);
+    const titleEl = await page
+        .waitForSelector(CutshortSelectors.detail.title, { timeout: 12_000 })
+        .catch(() => null);
 
-    return {
-        url: request.loadedUrl ?? request.url,
-        title: title.trim(),
-        company: company.trim(),
-        location: location?.trim(),
-        description: description.trim(),
-        experience: experience?.trim(),
-        jobType: jobType?.trim(),
-        source: 'cutshort',
-        sourceTier: 'headless',
-    };
+    if (!titleEl) {
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'posting is closed'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'title selector missing — layout changed';
+        log.warning(`[Cutshort-Detail] ${kind}: ${reason}`);
+        return failedDetail('cutshort', url, evidence, kind, reason);
+    }
+
+    const title = (await page.locator(CutshortSelectors.detail.title).first().innerText().catch(() => '')).trim();
+    const company = (await page.locator(CutshortSelectors.detail.company).first().innerText().catch(() => '')).trim();
+    const location = (await page.locator(CutshortSelectors.detail.location).first().innerText().catch(() => '')).trim();
+    const description = (await page.locator(CutshortSelectors.detail.description).first().innerText().catch(() => '')).trim();
+    const experience = (await page.locator(CutshortSelectors.detail.experience).first().innerText().catch(() => '')).trim();
+    const jobType = (await page.locator(CutshortSelectors.detail.jobType).first().innerText().catch(() => '')).trim();
+
+    if (!description) {
+        return failedDetail('cutshort', url, evidence, 'drift', 'description selector empty — layout changed');
+    }
+
+    return completedDetail(
+        'cutshort',
+        url,
+        {
+            url,
+            title,
+            company: company || 'Unknown Company',
+            location: location || undefined,
+            description,
+            experience: experience || undefined,
+            jobType: jobType || undefined,
+            source: 'cutshort',
+            sourceTier: 'headless',
+        },
+        evidence
+    );
 }

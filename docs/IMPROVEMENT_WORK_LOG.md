@@ -369,3 +369,42 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 
 W20 (browser extractor completeness), then W22 (ranking corpus), W23-W35,
 W37, W38, W40-W48. W36, W39 and W43 still have recorded gaps.
+
+## W20 — Honest browser extraction outcomes
+
+**Status:** verified (code and fixtures). **Live selectors:** unverified, because
+no authorized canary was run.
+
+Before W20 a hub that hit a CAPTCHA logged a warning and returned nothing, and a
+detail page whose selectors had moved returned `null`. Both looked the same as a
+search with no results.
+
+Now every browser extractor returns a page outcome:
+
+- `completed` — real records read (JSON-LD first, then selectors).
+- `completed_empty` — a real result page with zero results, or a closed posting.
+- `partial` — some items read, some skipped, with the reason.
+- `blocked` — CAPTCHA, challenge, access denial or login wall.
+- `drift` — the expected structure is gone.
+- `navigation` — the page did not load as expected.
+
+Block detection runs before empty detection. A block page therefore cannot be
+reported or stored as a vacancy with no records. The router stores a record only
+for a `completed` detail outcome and falls back to model extraction only for
+`drift` and `partial`.
+
+Hub pages now keep only real posting URLs: Indeed `/viewjob?jk=` or
+`/rc/clk?jk=`, LinkedIn `/jobs/view/<id>`, Wellfound `/jobs/<id>-<slug>`. A card
+without a usable link is counted as skipped and listed in the outcome reason.
+
+`src/utils/pageOutcomes.ts` keeps per-run and per-source counts plus a bounded
+trail, so a run report can say "indeed: 3 blocked, 1 drift, 12 completed"
+instead of a bare zero. Reading them into the run summary belongs to W40.
+
+**Checked:** `npx tsc --noEmit` exit 0; `npm run build` exit 0;
+`node tests/run.mjs` → 258 passed, 0 failed, 5 skipped across 36 suites (the 5
+skips need PostgreSQL). The new `tests/extractors.spec.js` suite runs 12 tests on
+fake Playwright pages.
+
+**Not checked:** no live board was contacted, so the current selectors are not
+confirmed. No PostgreSQL, so the ingest side of the pipeline still skips.

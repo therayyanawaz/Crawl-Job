@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 20,
+    "verified": 21,
     "in_progress": 3,
-    "pending": 25
+    "pending": 24
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -724,19 +724,47 @@
     {
       "task_id": "W20",
       "title": "Make browser extractors report completeness and drift",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S27"
       ],
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/extractors/outcome.ts: PageOutcome with kind completed/completed_empty/partial/blocked/drift/navigation, page evidence (title, body snippet), counts, extraction source, cap flag and checkedAt. Block patterns win over empty patterns, so an access-denied page is never \"zero jobs\".",
+        "Added src/extractors/structured.ts: every detail page is read from its JSON-LD JobPosting data before selectors or a model; a posting without a description does not count as complete.",
+        "All eight extractors (Indeed, LinkedIn, Cutshort, Foundit, Shine, TimesJobs, Wellfound, example board) now return a hub or detail outcome instead of void or null.",
+        "Detail URLs are recognised, not guessed: Indeed keeps /viewjob?jk= or /rc/clk?jk=, LinkedIn keeps /jobs/view/<id>, Wellfound keeps /jobs/<id>-<slug>. Hub links are skipped and counted.",
+        "Added src/utils/pageOutcomes.ts: per-run and per-source counts of every outcome plus skipped records and a bounded outcome trail.",
+        "Router: hub outcomes are recorded; a detail outcome stores its record only when complete; only drift/partial fall back to model extraction; a block, a closed posting and a page error do not."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 258 passed, 0 failed, 5 skipped (36 suites); npx tsc --noEmit -> 0",
+        "extractors suite (12): Indeed CAPTCHA blocked, no-results completed_empty, changed layout drift, detail-URL filtering with skipped count, JSON-LD first, drift detail with one skipped record, LinkedIn authwall blocked, cards without ids partial, Wellfound challenge blocked and posting links only, closed Foundit posting, Cutshort partial, outcome accounting per source"
+      ],
+      "evidence_paths": [
+        "src/extractors/outcome.ts",
+        "src/extractors/structured.ts",
+        "src/extractors/indeed.ts",
+        "src/extractors/linkedin.ts",
+        "src/extractors/cutshort.ts",
+        "src/extractors/foundit.ts",
+        "src/extractors/shine.ts",
+        "src/extractors/timesjobs.ts",
+        "src/extractors/wellfound.ts",
+        "src/extractors/exampleBoard.ts",
+        "src/utils/pageOutcomes.ts",
+        "src/routes.ts",
+        "tests/extractors.spec.js",
+        "docs/OPERATIONS.md"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Live selectors are unverified: no authorized canary was run, and the fixtures prove the decision logic, not the current HTML.",
+        "Wellfound has no safe URL pagination, so its hub reports capReached and covers the first render only."
+      ],
+      "next_action": "Run one permitted canary per board and record the result in the capability registry (W46); report outcome counts in the run summary (W40)."
     },
     {
       "task_id": "W21",
@@ -1350,9 +1378,9 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 20,
+    "verified": 21,
     "in_progress": 3,
-    "pending": 25,
+    "pending": 24,
     "total": 48
   }
 }

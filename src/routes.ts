@@ -53,6 +53,9 @@ import type { OllamaJobRecord } from './services/ollamaExtractor.js';
 
 // ── Site-specific extractors (selector-based fallback)
 import { extractExampleBoard } from './extractors/exampleBoard.js';
+import { recordPageOutcome } from './utils/pageOutcomes.js';
+import { completedDetail, failedDetail, readEvidence } from './extractors/outcome.js';
+import type { DetailOutcome, HubOutcome } from './extractors/outcome.js';
 import { extractIndeedHub, extractIndeedDetail } from './extractors/indeed.js';
 import { extractLinkedInHub, extractLinkedInDetail } from './extractors/linkedin.js';
 import { extractCutshortHub, extractCutshortDetail } from './extractors/cutshort.js';
@@ -138,6 +141,57 @@ async function saveJob(
 
 type PlaywrightCrawlingContext_log = import('crawlee').PlaywrightCrawlingContext['log'];
 
+// ─── Outcome helpers (W20) ────────────────────────────────────────────────────
+// A hub or detail handler always records what happened, so a blocked page is
+// never counted as a page with zero jobs.
+
+async function runHubExtractor(
+    context: import('crawlee').PlaywrightCrawlingContext,
+    extract: (context: import('crawlee').PlaywrightCrawlingContext) => Promise<HubOutcome>
+): Promise<void> {
+    const outcome = await extract(context);
+    recordPageOutcome(outcome);
+
+    if (outcome.kind === 'blocked' || outcome.kind === 'drift' || outcome.kind === 'navigation') {
+        context.log.warning(`[Router] ${outcome.source} hub ${outcome.kind}: ${outcome.reason ?? ''}`);
+    }
+}
+
+async function runDetailExtractor(
+    context: import('crawlee').PlaywrightCrawlingContext,
+    extract: (context: import('crawlee').PlaywrightCrawlingContext) => Promise<DetailOutcome>,
+    label: string
+): Promise<void> {
+    const { page, request, pushData, log } = context;
+    const outcome = await extract(context);
+
+    if (outcome.kind === 'completed' && outcome.items.length > 0) {
+        recordPageOutcome(outcome);
+        for (const item of outcome.items) {
+            await saveJob(item, pushData, log);
+        }
+        return;
+    }
+
+    // A layout change is the only case a model can still solve. A block, a closed
+    // posting and a page error are not sent to the model.
+    if (outcome.kind === 'drift' || outcome.kind === 'partial') {
+        const recovered = await ollamaExtractAndSave(page, request, pushData, log, label);
+        if (recovered) {
+            recordPageOutcome({
+                ...outcome,
+                kind: 'completed',
+                reason: 'recovered by model extraction after layout drift'
+            });
+            log.info(`[Router] ${label}: layout drift recovered by model extraction.`);
+            return;
+        }
+    }
+
+    recordPageOutcome(outcome);
+    log.warning(`[Router] ${label} ${outcome.kind}: ${outcome.reason ?? ''}`);
+}
+
 // ─── Default Handler ──────────────────────────────────────────────────────────
 
 router.addDefaultHandler(async ({ request, log }) => {
@@ -147,7 +201,7 @@ router.addDefaultHandler(async ({ request, log }) => {
 // ─── Generic / ExampleBoard ───────────────────────────────────────────────────
 
 router.addHandler('BOARD_HUB', async (context) => {
-    await extractExampleBoard(context);
+    await runHubExtractor(context, extractExampleBoard);
 });
 
 router.addHandler('JOB_DETAIL', async ({ page, request, log, pushData }) => {
@@ -160,9 +214,25 @@ router.addHandler('JOB_DETAIL', async ({ page, request, log, pushData }) => {
     const description = await page.locator('.job-description').first().innerText().catch(() => '');
     const location = await page.locator('.job-location').first().innerText().catch(() => undefined);
     const postedDate = await page.locator('.job-posted-date').first().getAttribute('datetime').catch(() => undefined);
+    const url = request.loadedUrl ?? request.url;
+    const evidence = await readEvidence(page, url);
 
+    if (!title || !description) {
+        const outcome = failedDetail(
+            'exampleboard',
+            url,
+            evidence,
+            'drift',
+            'title or description missing — layout changed'
+        );
+        recordPageOutcome(outcome);
+        log.warning(`[Router/JOB_DETAIL] drift: ${outcome.reason}`);
+        return;
+    }
+
+    recordPageOutcome(completedDetail('exampleboard', url, { title, company, description }, evidence));
     await saveJob(
-        { url: request.loadedUrl ?? request.url, title, company, description, location, postedDate, source: 'exampleboard' },
+        { url, title, company, description, location, postedDate, source: 'exampleboard' },
         pushData,
         log
     );
@@ -171,25 +241,21 @@ router.addHandler('JOB_DETAIL', async ({ page, request, log, pushData }) => {
 // ─── Indeed (disabled by default — ENABLE_INDEED=true to activate) ────────────
 
 router.addHandler('INDEED_HUB', async (context) => {
-    await extractIndeedHub(context);
+    await runHubExtractor(context, extractIndeedHub);
 });
 
 router.addHandler('INDEED_DETAIL', async (context) => {
-    const { log, pushData } = context;
-    const data = await extractIndeedDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractIndeedDetail, 'INDEED_DETAIL');
 });
 
 // ─── LinkedIn (disabled by default — ENABLE_LINKEDIN=true to activate) ────────
 
 router.addHandler('LINKEDIN_HUB', async (context) => {
-    await extractLinkedInHub(context);
+    await runHubExtractor(context, extractLinkedInHub);
 });
 
 router.addHandler('LINKEDIN_DETAIL', async (context) => {
-    const { log, pushData } = context;
-    const data = await extractLinkedInDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractLinkedInDetail, 'LINKEDIN_DETAIL');
 });
 
 // ─── Ollama-powered extraction helper ─────────────────────────────────────────
@@ -235,89 +301,49 @@ async function ollamaExtractAndSave(
 // ─── Cutshort ─────────────────────────────────────────────────────────────────
 
 router.addHandler('CUTSHORT_HUB', async (context) => {
-    await extractCutshortHub(context);
+    await runHubExtractor(context, extractCutshortHub);
 });
 
 router.addHandler('CUTSHORT_DETAIL', async (context) => {
-    const { page, request, log, pushData } = context;
-
-    // Try Ollama first
-    const ollamaOk = await ollamaExtractAndSave(page, request, pushData, log, 'CUTSHORT_DETAIL');
-    if (ollamaOk) return;
-
-    // Fallback: selector-based extraction
-    const data = await extractCutshortDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractCutshortDetail, 'CUTSHORT_DETAIL');
 });
 
 // ─── Foundit.in (ex-Monster India) ────────────────────────────────────────────
 
 router.addHandler('FOUNDIT_HUB', async (context) => {
-    await extractFounditHub(context);
+    await runHubExtractor(context, extractFounditHub);
 });
 
 router.addHandler('FOUNDIT_DETAIL', async (context) => {
-    const { page, request, log, pushData } = context;
-
-    // Try Ollama first
-    const ollamaOk = await ollamaExtractAndSave(page, request, pushData, log, 'FOUNDIT_DETAIL');
-    if (ollamaOk) return;
-
-    // Fallback: selector-based extraction
-    const data = await extractFounditDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractFounditDetail, 'FOUNDIT_DETAIL');
 });
 
 // ─── Shine.com ────────────────────────────────────────────────────────────────
 
 router.addHandler('SHINE_HUB', async (context) => {
-    await extractShineHub(context);
+    await runHubExtractor(context, extractShineHub);
 });
 
 router.addHandler('SHINE_DETAIL', async (context) => {
-    const { page, request, log, pushData } = context;
-
-    // Try Ollama first
-    const ollamaOk = await ollamaExtractAndSave(page, request, pushData, log, 'SHINE_DETAIL');
-    if (ollamaOk) return;
-
-    // Fallback: selector-based extraction
-    const data = await extractShineDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractShineDetail, 'SHINE_DETAIL');
 });
 
 // ─── TimesJobs ────────────────────────────────────────────────────────────────
 
 router.addHandler('TIMESJOBS_HUB', async (context) => {
-    await extractTimesJobsHub(context);
+    await runHubExtractor(context, extractTimesJobsHub);
 });
 
 router.addHandler('TIMESJOBS_DETAIL', async (context) => {
-    const { page, request, log, pushData } = context;
-
-    // Try Ollama first
-    const ollamaOk = await ollamaExtractAndSave(page, request, pushData, log, 'TIMESJOBS_DETAIL');
-    if (ollamaOk) return;
-
-    // Fallback: selector-based extraction
-    const data = await extractTimesJobsDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractTimesJobsDetail, 'TIMESJOBS_DETAIL');
 });
 
 // ─── Wellfound (ex-AngelList) ─────────────────────────────────────────────────
 
 router.addHandler('WELLFOUND_HUB', async (context) => {
-    await extractWellfoundHub(context);
+    await runHubExtractor(context, extractWellfoundHub);
 });
 
 router.addHandler('WELLFOUND_DETAIL', async (context) => {
-    const { page, request, log, pushData } = context;
-
-    // Try Ollama first
-    const ollamaOk = await ollamaExtractAndSave(page, request, pushData, log, 'WELLFOUND_DETAIL');
-    if (ollamaOk) return;
-
-    // Fallback: selector-based extraction
-    const data = await extractWellfoundDetail(context);
-    if (data) await saveJob(data as Record<string, unknown>, pushData, log);
+    await runDetailExtractor(context, extractWellfoundDetail, 'WELLFOUND_DETAIL');
 });

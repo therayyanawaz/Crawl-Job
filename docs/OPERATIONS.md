@@ -222,3 +222,41 @@ Before changing extraction logic or rate policies:
 2. run `npm test`
 3. run `npm run archive:preview` and `npm run cleanup:preview` if changing maintenance code
 4. validate with `npm run start:verbose` in a short controlled run
+
+## Browser page outcomes (W20)
+
+Every browser extractor returns a page outcome, and the router records it:
+
+| Outcome | Meaning |
+| --- | --- |
+| `completed` | Real records were read (structured data or selectors). |
+| `completed_empty` | A real result page with zero results, or a closed posting. |
+| `partial` | Some items were read, some were skipped. |
+| `blocked` | CAPTCHA, challenge page, access denial or login wall. |
+| `drift` | The expected structure is gone, so the layout probably changed. |
+| `navigation` | The page did not load as expected (error page, wrong URL). |
+
+A block page is never stored as a vacancy. A result page with no jobs is not
+counted as a failure. `drift` and `partial` are the only outcomes that fall back
+to model extraction; a block or a closed posting does not.
+
+The counts are per run and per source in `src/utils/pageOutcomes.ts`. A run can
+therefore report "indeed: 3 blocked, 12 completed, 1 drift" instead of a bare
+zero.
+
+## Live canary procedure (manual, opt-in)
+
+Live browser checks are not part of the default suite. A person with permission
+may run one:
+
+1. Set only the flags for the board you are allowed to check, for example
+   `ENABLE_INDEED=true`, and a small query.
+2. Run one query with a page cap of one and a concurrency of one.
+3. Record for each page: the outcome kind, the count of cards, the count of
+   detail URLs, and the count of stored records.
+4. Mark a board "verified live" in the capability registry only when a canary
+   produced stored records and no block page.
+
+Until a canary has run, the selector-based extraction of every board is
+**unverified against the live site**. The fixture suite proves the decision
+logic, not the current HTML.

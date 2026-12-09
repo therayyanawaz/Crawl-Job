@@ -1,88 +1,137 @@
 /**
  * src/extractors/wellfound.ts
  *
- * Playwright extractor for Wellfound (ex-AngelList)
+ * WELLFOUND_HUB    → /jobs search (React SPA, obfuscated classes)
+ * WELLFOUND_DETAIL → individual job
+ *
+ * W20: a Cloudflare challenge is `blocked`, a real zero is `completed_empty`,
+ * and only links that look like a posting (/jobs/<id>-<slug>) are enqueued.
  */
 
 import type { PlaywrightCrawlingContext } from 'crawlee';
-import { WellfoundSelectors } from '../config/wellfound.js';
+import {
+    classifyPageSignals,
+    completedDetail,
+    failedDetail,
+    hubOutcome,
+    readEvidence,
+} from './outcome.js';
+import type { DetailOutcome, HubOutcome } from './outcome.js';
+import { readStructuredJob } from './structured.js';
 
-const MAX_PAGES = 3; // Keep low for Wellfound
-
-async function isWellfoundBlocked(page: PlaywrightCrawlingContext['page']): Promise<boolean> {
-    const title = await page.title().catch(() => '');
-    const lower = title.toLowerCase();
-    // Wellfound blocks are usually a CloudFlare Turnstile page
-    return lower.includes('just a moment') || lower.includes('cloudflare') || lower.includes('robot');
+/** Wellfound detail URLs are /jobs/<id>-<slug>; /jobs and /jobs/ are hubs. */
+export function isWellfoundDetailUrl(rawUrl: string): boolean {
+    try {
+        const path = new URL(rawUrl).pathname;
+        return /^\/jobs\/\d+/.test(path) || /^\/jobs\/[a-z0-9-]+-\d+\/?$/i.test(path);
+    } catch {
+        return false;
+    }
 }
 
-export async function extractWellfoundHub(context: PlaywrightCrawlingContext): Promise<void> {
+export async function extractWellfoundHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
     const { page, request, enqueueLinks, log } = context;
-    log.info(`[Wellfound-Hub] Processing: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
 
-    if (await isWellfoundBlocked(page)) {
-        log.warning(`[Wellfound-Hub] BLOCKED: ${request.url}`);
-        return;
+    log.info(`[Wellfound-Hub] Processing: ${url}`);
+
+    // The SPA needs a moment before the challenge (if any) or the cards appear.
+    await page.waitForTimeout(3_000).catch(() => null);
+
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
+
+    if (signals.blocked) {
+        log.warning(`[Wellfound-Hub] blocked (${signals.blocked}): ${url}`);
+        return hubOutcome('wellfound', url, evidence, 'blocked', { reason: signals.blocked });
     }
 
-    // Wait for jobs to render (React SPA)
-    await page.waitForTimeout(3000 + Math.random() * 2000);
-    // Wellfound has obfuscated CSS classes. Broad selector:
-    const cards = page.locator('a[href*="/jobs/"]');
-    const cardCount = await cards.count().catch(() => 0);
-    log.info(`[Wellfound-Hub] Found ~${cardCount} job links`);
+    const links = await page
+        .locator('a[href*="/jobs/"]')
+        .evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href ?? ''))
+        .catch(() => [] as string[]);
 
-    if (cardCount === 0) {
-        log.info('[Wellfound-Hub] No cards found — end of results');
-        return;
+    const cards = links.length;
+    const detailUrls = [...new Set(links.filter((href) => href && isWellfoundDetailUrl(href)))];
+
+    if (cards === 0 || detailUrls.length === 0) {
+        const kind = signals.empty ? 'completed_empty' : 'drift';
+        const reason = signals.empty
+            ? 'the search returned no results'
+            : cards === 0
+              ? 'no job links found — layout changed or the SPA did not render'
+              : `${cards} link(s) found but none was a posting URL`;
+        log.warning(`[Wellfound-Hub] ${kind}: ${reason}`);
+        return hubOutcome('wellfound', url, evidence, kind, {
+            reason,
+            counts: { cards, enqueued: 0, extracted: 0, skipped: cards }
+        });
     }
 
-    const enqueued = await enqueueLinks({
-        // Extract href from any link that contains /jobs/
-        selector: 'a[href*="/jobs/"]',
-        label: 'WELLFOUND_DETAIL',
-        strategy: 'same-hostname',
+    const enqueuedResult = await enqueueLinks({ urls: detailUrls, label: 'WELLFOUND_DETAIL' }).catch(() => null);
+    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+
+    log.info(`[Wellfound-Hub] ${cards} link(s), ${enqueued} detail URL(s).`);
+
+    return hubOutcome('wellfound', url, evidence, 'completed', {
+        counts: { cards, enqueued, extracted: 0, skipped: Math.max(1, cards - enqueued) },
+        // Wellfound paginates inside the SPA; no safe URL pagination exists.
+        capReached: true
     });
-    log.info(`[Wellfound-Hub] Enqueued ${enqueued.processedRequests.length} detail URLs`);
-
-    // Pagination for Wellfound is usually via an API or internal state on the SPA.
-    // If there is an obvious next button, we would click it, but doing that in a 
-    // distributed crawler isn't ideal. Usually you construct the URL. 
-    // We'll rely on the initial load for now, given their bot defenses.
 }
 
 export async function extractWellfoundDetail(
     context: PlaywrightCrawlingContext
-): Promise<{
-    url: string; title: string; company: string; location: string | undefined;
-    description: string; source: string; sourceTier: string;
-} | null> {
+): Promise<DetailOutcome> {
     const { page, request, log } = context;
-    log.info(`[Wellfound-Detail] Extracting: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
 
-    if (await isWellfoundBlocked(page)) {
-        log.warning(`[Wellfound-Detail] BLOCKED: ${request.url}`);
-        return null;
+    log.info(`[Wellfound-Detail] Extracting: ${url}`);
+    await page.waitForTimeout(2_000).catch(() => null);
+
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
+
+    if (signals.blocked) {
+        return failedDetail('wellfound', url, evidence, 'blocked', signals.blocked);
     }
 
-    await page.waitForTimeout(2000 + Math.random() * 1000); // SPA delay
+    const structured = await readStructuredJob(page, 'wellfound');
+    if (structured) {
+        return completedDetail('wellfound', url, { ...structured, source: 'wellfound' }, evidence, 'json-ld');
+    }
 
-    // We try generic textual grab if selectors fail due to obfuscation
-    const title = await page.locator('h1, h2').first().innerText().catch(() => '');
-    const company = await page.title().catch(() => ''); // Title often has "Role at Company"
-    const description = await page.locator('main, [class*="description"], article').first().innerText().catch(() => '');
+    const title = (await page.locator('h1, h2').first().innerText().catch(() => '')).trim();
+    const pageTitle = await page.title().catch(() => '');
+    const description = (
+        await page.locator('main, [class*="description"], article').first().innerText().catch(() => '')
+    ).trim();
 
-    let cleanCompany = company;
-    const match = company.match(/at\s+(.+?)(?:\||$)/i);
-    if (match) cleanCompany = match[1].trim();
+    if (!title || !description) {
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'posting is closed'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'title or description missing — layout changed';
+        log.warning(`[Wellfound-Detail] ${kind}: ${reason}`);
+        return failedDetail('wellfound', url, evidence, kind, reason);
+    }
 
-    return {
-        url: request.loadedUrl ?? request.url,
-        title: title.trim(),
-        company: cleanCompany,
-        location: undefined, // Usually embedded in header tags
-        description: description.trim(),
-        source: 'wellfound',
-        sourceTier: 'headless',
-    };
+    const companyMatch = pageTitle.match(/at\s+(.+?)(?:\||$)/i);
+    const company = companyMatch ? companyMatch[1].trim() : '';
+
+    return completedDetail(
+        'wellfound',
+        url,
+        {
+            url,
+            title,
+            company: company || 'Unknown Company',
+            description,
+            source: 'wellfound',
+            sourceTier: 'headless',
+        },
+        evidence
+    );
 }

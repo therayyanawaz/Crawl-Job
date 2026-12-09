@@ -1,88 +1,137 @@
 /**
  * src/extractors/timesjobs.ts
  *
- * Playwright extractor for TimesJobs
+ * TIMESJOBS_HUB    → search results (detail URLs + ?sequence= pagination)
+ * TIMESJOBS_DETAIL → individual job
+ *
+ * W20: returns a PageOutcome for every path.
  */
 
 import type { PlaywrightCrawlingContext } from 'crawlee';
 import { TimesJobsSelectors } from '../config/timesjobs.js';
+import {
+    classifyPageSignals,
+    completedDetail,
+    failedDetail,
+    hubOutcome,
+    readEvidence,
+} from './outcome.js';
+import type { DetailOutcome, HubOutcome } from './outcome.js';
+import { readStructuredJob } from './structured.js';
 
 const MAX_PAGES = 5;
 
-async function isTimesJobsBlocked(page: PlaywrightCrawlingContext['page']): Promise<boolean> {
-    const title = await page.title().catch(() => '');
-    const lower = title.toLowerCase();
-    return lower.includes('access denied') || lower.includes('blocked') || lower.includes('captcha');
-}
-
-export async function extractTimesJobsHub(context: PlaywrightCrawlingContext): Promise<void> {
+export async function extractTimesJobsHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
     const { page, request, enqueueLinks, log } = context;
-    log.info(`[TimesJobs-Hub] Processing: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    if (await isTimesJobsBlocked(page)) {
-        log.warning(`[TimesJobs-Hub] BLOCKED: ${request.url}`);
-        return;
+    log.info(`[TimesJobs-Hub] Processing: ${url}`);
+    if (signals.blocked) {
+        return hubOutcome('timesjobs', url, evidence, 'blocked', { reason: signals.blocked });
     }
 
-    await page.waitForSelector(TimesJobsSelectors.hub.jobCard, { timeout: 15_000 }).catch(() => null);
-    await page.waitForTimeout(1000 + Math.random() * 500);
+    const container = await page
+        .waitForSelector(TimesJobsSelectors.hub.jobCard, { timeout: 15_000 })
+        .catch(() => null);
+    await page.waitForTimeout(800).catch(() => null);
 
-    const cardCount = await page.locator(TimesJobsSelectors.hub.jobCard).count().catch(() => 0);
-    log.info(`[TimesJobs-Hub] Found ${cardCount} job cards`);
+    const cards = await page.locator(TimesJobsSelectors.hub.jobCard).count().catch(() => 0);
 
-    if (cardCount === 0) {
-        log.info('[TimesJobs-Hub] No cards found — end of results');
-        return;
+    if (!container || cards === 0) {
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'the search returned no results'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'job cards missing — layout changed';
+        log.warning(`[TimesJobs-Hub] ${kind}: ${reason}`);
+        return hubOutcome('timesjobs', url, evidence, kind, { reason, counts: { cards } });
     }
 
-    const enqueued = await enqueueLinks({
+    const enqueuedResult = await enqueueLinks({
         selector: TimesJobsSelectors.hub.jobLink,
         label: 'TIMESJOBS_DETAIL',
-        strategy: 'same-hostname',
-    });
-    log.info(`[TimesJobs-Hub] Enqueued ${enqueued.processedRequests.length} detail URLs`);
+        strategy: 'same-hostname'
+    }).catch(() => null);
+    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
 
-    // Pagination via query params (sequence)
-    const currentUrl = new URL(request.url);
-    const currentPage = Number(currentUrl.searchParams.get('sequence') ?? '1');
-    if (currentPage < MAX_PAGES) {
+    const currentUrl = new URL(url);
+    const currentPage = Number(currentUrl.searchParams.get('sequence') ?? '1') || 1;
+    const capReached = currentPage >= MAX_PAGES;
+
+    if (!capReached) {
         currentUrl.searchParams.set('sequence', String(currentPage + 1));
-        await enqueueLinks({ urls: [currentUrl.toString()], label: 'TIMESJOBS_HUB' });
-        log.info(`[TimesJobs-Hub] Enqueued sequence ${currentPage + 1}`);
+        await enqueueLinks({ urls: [currentUrl.toString()], label: 'TIMESJOBS_HUB' }).catch(() => null);
     }
+
+    log.info(`[TimesJobs-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);
+
+    return hubOutcome('timesjobs', url, evidence, enqueued > 0 ? 'completed' : 'partial', {
+        reason: enqueued === 0 ? `${cards} card(s) found but no detail link was usable` : undefined,
+        counts: { cards, enqueued, extracted: 0, skipped: Math.max(0, cards - enqueued) },
+        capReached
+    });
 }
 
 export async function extractTimesJobsDetail(
     context: PlaywrightCrawlingContext
-): Promise<{
-    url: string; title: string; company: string; location: string | undefined;
-    description: string; experience: string | undefined;
-    source: string; sourceTier: string;
-} | null> {
+): Promise<DetailOutcome> {
     const { page, request, log } = context;
-    log.info(`[TimesJobs-Detail] Extracting: ${request.url}`);
+    const url = request.loadedUrl ?? request.url;
+    const evidence = await readEvidence(page, url);
+    const signals = classifyPageSignals(evidence);
 
-    if (await isTimesJobsBlocked(page)) {
-        log.warning(`[TimesJobs-Detail] BLOCKED: ${request.url}`);
-        return null;
+    log.info(`[TimesJobs-Detail] Extracting: ${url}`);
+    if (signals.blocked) {
+        return failedDetail('timesjobs', url, evidence, 'blocked', signals.blocked);
     }
 
-    await page.waitForSelector(TimesJobsSelectors.detail.title, { timeout: 12_000 }).catch(() => null);
+    const structured = await readStructuredJob(page, 'timesjobs');
+    if (structured) {
+        return completedDetail('timesjobs', url, { ...structured, source: 'timesjobs' }, evidence, 'json-ld');
+    }
 
-    const title = await page.locator(TimesJobsSelectors.detail.title).first().innerText().catch(() => '');
-    const company = await page.locator(TimesJobsSelectors.detail.company).first().innerText().catch(() => '');
-    const location = await page.locator(TimesJobsSelectors.detail.location).first().innerText().catch(() => undefined);
-    const description = await page.locator(TimesJobsSelectors.detail.description).first().innerText().catch(() => '');
-    const experience = await page.locator(TimesJobsSelectors.detail.experience).first().innerText().catch(() => undefined);
+    const titleEl = await page
+        .waitForSelector(TimesJobsSelectors.detail.title, { timeout: 12_000 })
+        .catch(() => null);
 
-    return {
-        url: request.loadedUrl ?? request.url,
-        title: title.trim(),
-        company: company.replace(/<[^>]*>?/gm, '').trim(), // Clean up potential span inside h2
-        location: location?.trim(),
-        description: description.trim(),
-        experience: experience?.trim(),
-        source: 'timesjobs',
-        sourceTier: 'headless',
-    };
+    if (!titleEl) {
+        const kind = signals.empty ? 'completed_empty' : signals.error ? 'navigation' : 'drift';
+        const reason = signals.empty
+            ? 'posting is closed'
+            : signals.error
+              ? `page error: ${signals.error}`
+              : 'title selector missing — layout changed';
+        log.warning(`[TimesJobs-Detail] ${kind}: ${reason}`);
+        return failedDetail('timesjobs', url, evidence, kind, reason);
+    }
+
+    const title = (await page.locator(TimesJobsSelectors.detail.title).first().innerText().catch(() => '')).trim();
+    const companyRaw = await page.locator(TimesJobsSelectors.detail.company).first().innerText().catch(() => '');
+    const company = companyRaw.replace(/<[^>]*>?/gm, '').trim();
+    const location = (await page.locator(TimesJobsSelectors.detail.location).first().innerText().catch(() => '')).trim();
+    const description = (await page.locator(TimesJobsSelectors.detail.description).first().innerText().catch(() => '')).trim();
+    const experience = (await page.locator(TimesJobsSelectors.detail.experience).first().innerText().catch(() => '')).trim();
+
+    if (!description) {
+        return failedDetail('timesjobs', url, evidence, 'drift', 'description selector empty — layout changed');
+    }
+
+    return completedDetail(
+        'timesjobs',
+        url,
+        {
+            url,
+            title,
+            company: company || 'Unknown Company',
+            location: location || undefined,
+            description,
+            experience: experience || undefined,
+            source: 'timesjobs',
+            sourceTier: 'headless',
+        },
+        evidence
+    );
 }
