@@ -308,6 +308,12 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Aggregate and per-provider limits both exist and fail closed.
 - Proven: 315 passed with PostgreSQL.
 
+### 2026-12-09 — W30 (verified)
+
+- One record contract, one schema, one transactional writer for application data.
+- Invalid input is refused before the transaction, not discovered half-way through it.
+- Proven: 321 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

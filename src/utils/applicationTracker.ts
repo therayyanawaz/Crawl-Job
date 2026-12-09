@@ -42,6 +42,8 @@ if (resolve(MD_PATH) === resolve(DB_PATH)) {
     process.exit(1);
 }
 
+import { SCHEMA_SQL, writeApplications } from './applicationStore.js';
+
 const HEADER = '| # | Date | Company | Role | Score | Status | PDF | Report | Notes |';
 const SEPARATOR = '|---|------|---------|------|-------|--------|-----|--------|-------|';
 
@@ -124,33 +126,7 @@ function openDb(DatabaseSync: DatabaseSyncType): InstanceType<DatabaseSyncType> 
     mkdirSync(dirname(DB_PATH) || '.', { recursive: true });
     const db = new DatabaseSync(DB_PATH);
     db.exec('PRAGMA foreign_keys = ON');
-    db.exec(`
-        CREATE TABLE IF NOT EXISTS applications (
-            id      INTEGER PRIMARY KEY,
-            pos     INTEGER NOT NULL,
-            date    TEXT NOT NULL,
-            company TEXT NOT NULL,
-            role    TEXT NOT NULL,
-            score   TEXT NOT NULL DEFAULT '—',
-            status  TEXT NOT NULL,
-            pdf     TEXT NOT NULL DEFAULT '❌',
-            report  TEXT NOT NULL DEFAULT '—',
-            notes   TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS status_events (
-            id     INTEGER PRIMARY KEY AUTOINCREMENT,
-            app_id INTEGER NOT NULL REFERENCES applications(id),
-            status TEXT NOT NULL,
-            date   TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS meta (
-            key   TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_apps_status ON applications(status);
-        CREATE INDEX IF NOT EXISTS idx_apps_company ON applications(company);
-        CREATE INDEX IF NOT EXISTS idx_events_app ON status_events(app_id);
-    `);
+    db.exec(SCHEMA_SQL);
     return db;
 }
 
@@ -298,31 +274,13 @@ function reportDiagnostics(diag: Diagnostics): number {
 
 function syncIndex(db: InstanceType<DatabaseSyncType>, states: CanonicalStates): { apps: TrackerApp[]; diag: Diagnostics } {
     const { apps, diag } = parseTracker(states);
-    const today = new Date().toISOString().slice(0, 10);
-
-    db.exec('BEGIN');
-    db.exec('PRAGMA defer_foreign_keys = ON');
-    try {
-        db.exec('DELETE FROM applications');
-        const insertApp = db.prepare('INSERT INTO applications (id, pos, date, company, role, score, status, pdf, report, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        for (const a of apps) insertApp.run(a.id, a.pos, a.date, a.company, a.role, a.score, a.status, a.pdf, a.report, a.notes);
-
-        // Status history: events persist across rebuilds, keyed by id
-        db.exec('DELETE FROM status_events WHERE app_id NOT IN (SELECT id FROM applications)');
-        const latestEvent = db.prepare('SELECT status FROM status_events WHERE app_id = ? ORDER BY id DESC LIMIT 1');
-        const insertEvent = db.prepare('INSERT INTO status_events (app_id, status, date) VALUES (?, ?, ?)');
-        for (const a of apps) {
-            const last = latestEvent.get(a.id) as { status: string } | undefined;
-            if (!last) insertEvent.run(a.id, a.status, DATE_RE.test(a.date) ? a.date : today);
-            else if (last.status !== a.status) insertEvent.run(a.id, a.status, today);
+    // W30: one contract, one atomic writer — the same path every other caller uses.
+    const result = writeApplications(db as any, apps, { mdHash: mdHash() });
+    if (result.rejected.length > 0) {
+        console.error(`Refused ${result.rejected.length} invalid field(s) in the tracker:`);
+        for (const issue of result.rejected.slice(0, 10)) {
+            console.error(`  ${issue.field}: ${issue.message} (${String(issue.value).slice(0, 60)})`);
         }
-
-        db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run('md_sha256', mdHash());
-        db.exec('COMMIT');
-    } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
     }
     return { apps, diag };
 }

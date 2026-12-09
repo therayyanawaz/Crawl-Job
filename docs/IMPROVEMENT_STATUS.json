@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 29,
+    "verified": 30,
     "in_progress": 3,
-    "pending": 16
+    "pending": 15
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -1084,7 +1084,7 @@
     {
       "task_id": "W30",
       "title": "Establish one application data contract and transactional writer",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-23",
         "OPS-24",
@@ -1093,12 +1093,26 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/applicationStore.ts: the single ApplicationRecord contract (id, pos, date YYYY-MM-DD, company, role, score, status, pdf, report, notes), a structural validator, a lossless normalizer and one markdown row serializer.",
+        "Added writeApplications(db, records, {today, mdHash}): validates before BEGIN, writes applications/status_events/meta in one transaction, records contract_version, and rolls back on any error so a partial index never exists.",
+        "The tracker's private INSERT/DELETE sequence and its duplicated CREATE TABLE block were replaced by the shared writer and the shared SCHEMA_SQL; rejected fields are reported instead of silently written.",
+        "Normalization strips pipes, line breaks and control characters, so a scraped page can no longer inject rows or terminal escapes into the tracker."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 321 passed, 0 failed, 0 skipped across 45 suites; tsc=0.",
+        "applicationStore suite (6): valid records round-trip and the contract version is recorded; malformed date, pipe, line break and bad id are rejected before the transaction and never reach the table; a duplicate key mid-write rolls back and leaves the previous content; status history survives rebuilds and only real transitions are recorded; normalization removes pipes/newlines and still serializes nine cells; source guard that the tracker uses the shared writer and schema."
+      ],
+      "evidence_paths": [
+        "src/utils/applicationStore.ts",
+        "src/utils/applicationTracker.ts",
+        "tests/applicationStore.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Parsing the markdown tracker still performs its own normalization (mojibake, unknown status); the writer now enforces the contract, but the parser is not yet expressed in terms of it."
+      ],
+      "next_action": "W31."
     },
     {
       "task_id": "W31",
@@ -1496,7 +1510,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T11:09:36.604Z",
+  "last_updated": "2026-12-09T11:14:28.665Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,
