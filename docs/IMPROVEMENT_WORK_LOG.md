@@ -533,6 +533,24 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - CI now checks its own workflows, gates migrations on a real PostgreSQL, and keeps live provider tests opt-in.
 - Proven locally: 399 passed with PostgreSQL, migrations idempotent (--check exits 0).
 
+
+### 2026-12-09 — W44 (verified)
+
+- Added src/utils/performanceBudget.ts: budgets are derived from observed values (warn at the median, breach at the worst run plus 25% headroom) and record their basis and sample count. With no samples the budget is null and the verdict is 'unknown' with the reason, so nothing is graded against an invented target.
+- Fixed two ways a derived budget would have been meaningless: sub-millisecond timings keep an absolute 0.05 ms minimum margin (a relative margin rounded to zero, making every run a breach), and percentages keep their relative meaning (90% success breaches at 67.5%, not at 89%).
+- Added scripts/measure-performance.mjs (`npm run perf:measure` / `perf:update`): measures the real shipped stages — identity derivation, dedup mark, dedup lookup, report validation — against generated input with no network and no database, and records the same counters a crawl records. It writes the baseline atomically and appends each measurement to a history file.
+- Committed docs/performance-baseline.json with provenance 'measured', the environment it came from and how to refresh it, plus docs/PERFORMANCE.md explaining what is measured and what the numbers cannot claim.
+- Real crawl stages now time themselves through recordStageDuration(): extraction (Ollama path), dedup and persistence in the orchestrator. The metrics snapshot gained stageTimings (count, p50, p95, max per stage), reset between runs and bounded by a sample window.
+- The benchmark runner stamps its artifacts provenance: 'simulated' and compares them with the measured baseline as an explicit 'indicative only' signal. A simulated profile can no longer pass as evidence of throughput.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 405 passed, 0 failed, 0 skipped across 59 suites; tsc=0.
+- performanceBudget suite (6): no measurements means null budgets and 'unknown' verdicts that say why; a budget is the median and 25%-below-worst threshold and grades ok/warn/breach correctly; a sub-millisecond timing budget never rounds to zero and a percentage keeps its relative margin; the committed baseline is measured, self-describing, atomic on write and its corrupt form is rejected; a real benchmark run is stamped simulated with an 'indicative only' baseline comparison; stage timings are recorded, ignore invalid durations, and are cleared by initMetrics().
+- `npm run perf:update` produced a baseline of five measured budgets with 300 iterations on this machine; `npm run perf:measure` grades a fresh run against it.
+
+- Budgets now come from measured stages, and a simulated benchmark can no longer pass as throughput evidence.
+- Proven: 405 passed with PostgreSQL; baseline written and reproducible.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

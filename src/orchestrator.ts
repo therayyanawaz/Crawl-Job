@@ -36,7 +36,7 @@ import { runJobsParallel } from './utils/jobBatchRunner.js';
 import { decideHeadlessLaunch, resolveHeadlessSkipThreshold } from './utils/headlessDecision.js';
 import {
     recordJobDeduplicated,
-    recordJobExtracted,
+    recordJobExtracted, recordStageDuration,
     recordJobPersistenceFailed,
     recordJobStored,
 } from './utils/metrics.js';
@@ -112,7 +112,9 @@ async function saveJobFromSource(raw: RawJobListing, dataset: Dataset): Promise<
     }
     recordJobExtracted();
 
+    const dedupStartedAt = process.hrtime.bigint();
     const { isDuplicate, reason } = await isDuplicateJob(clean);
+    recordStageDuration('dedup', Number(process.hrtime.bigint() - dedupStartedAt) / 1e6);
     if (isDuplicate) {
         recordJobDeduplicated();
         log.debug(`[Orchestrator] DUPLICATE (${reason}): "${clean.title}" @ "${clean.company}"`);
@@ -121,7 +123,9 @@ async function saveJobFromSource(raw: RawJobListing, dataset: Dataset): Promise<
 
     // Acknowledge only after the durable write commits; the Dataset copy is a
     // recovery path, not evidence that the row was stored in PostgreSQL.
+    const persistStartedAt = process.hrtime.bigint();
     const persisted = (await persistWithRetry(clean as unknown as StorableJob)).result;
+    recordStageDuration('persist', Number(process.hrtime.bigint() - persistStartedAt) / 1e6);
     const durable = isDurableOutcome(persisted);
     if (durable) {
         recordJobStored();

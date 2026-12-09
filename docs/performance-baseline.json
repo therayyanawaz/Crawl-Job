@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-09T14:43:50.975Z",
+  "provenance": "measured",
+  "environment": {
+    "platform": "win32-x64",
+    "nodeVersion": "v22.23.1",
+    "cpus": 8,
+    "note": "Wall-clock timings on this machine; absolute values do not transfer to other hardware."
+  },
+  "budgets": [
+    {
+      "metric": "successRatePct",
+      "direction": "higher_is_better",
+      "warn": 90,
+      "breach": 67.5,
+      "samples": 1,
+      "basis": "1 measured run sample(s); warn at the median, breach 25% below the worst run (minimum margin 1)"
+    },
+    {
+      "metric": "identityP95Ms",
+      "direction": "lower_is_better",
+      "warn": 0.003,
+      "breach": 0.053,
+      "samples": 1,
+      "basis": "1 measured stage sample(s); warn at the median, breach 25% above the worst run (minimum margin 0.05)"
+    },
+    {
+      "metric": "dedupLookupP95Ms",
+      "direction": "lower_is_better",
+      "warn": 0.001,
+      "breach": 0.051,
+      "samples": 1,
+      "basis": "1 measured stage sample(s); warn at the median, breach 25% above the worst run (minimum margin 0.05)"
+    },
+    {
+      "metric": "dedupMarkP95Ms",
+      "direction": "lower_is_better",
+      "warn": 0.006,
+      "breach": 0.056,
+      "samples": 1,
+      "basis": "1 measured stage sample(s); warn at the median, breach 25% above the worst run (minimum margin 0.05)"
+    },
+    {
+      "metric": "reportValidationP95Ms",
+      "direction": "lower_is_better",
+      "warn": 0.142,
+      "breach": 0.192,
+      "samples": 1,
+      "basis": "1 measured stage sample(s); warn at the median, breach 25% above the worst run (minimum margin 0.05)"
+    }
+  ],
+  "refresh": "node scripts/measure-performance.mjs --update (rebuild first: npm run build)"
+}

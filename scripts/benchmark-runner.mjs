@@ -116,6 +116,22 @@ async function main() {
             input: profile,
         };
 
+        // W44: these KPIs come from a simulated profile, so the artifact says so,
+        // and the measured baseline only ever informs a comparison — a simulated
+        // number can never be used as evidence of real throughput.
+        result.provenance = 'simulated';
+        const budgetModuleUrl = pathToFileURL(path.join(process.cwd(), 'dist', 'utils', 'performanceBudget.js')).href;
+        const budgetModule = await import(budgetModuleUrl);
+        const baseline = budgetModule.loadBaseline(path.join(process.cwd(), 'docs', 'performance-baseline.json'));
+        if (baseline) {
+            result.budgetComparison = {
+                baselineProvenance: baseline.provenance,
+                baselineGeneratedAt: baseline.generatedAt,
+                verdicts: budgetModule.evaluateBudgets(result.kpi, baseline.budgets),
+                note: 'Simulated KPIs compared with a measured baseline: indicative only.',
+            };
+        }
+
         const outputPath = args.output
             ? (path.isAbsolute(args.output) ? args.output : path.join(process.cwd(), args.output))
             : path.join(process.cwd(), 'storage', 'benchmarks', `kpi-${result.profile}.json`);

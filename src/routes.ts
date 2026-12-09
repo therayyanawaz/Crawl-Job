@@ -25,6 +25,7 @@
  * That's it — no other files need to change.
  */
 
+import { recordStageDuration } from './utils/metrics.js';
 import { createPlaywrightRouter } from 'crawlee';
 import { z } from 'zod';
 import { Selectors } from './config.js';
@@ -278,6 +279,7 @@ async function ollamaExtractAndSave(
     const source = label;
 
     let jobs: OllamaJobRecord[] = [];
+    const extractionStartedAt = process.hrtime.bigint();
     try {
         jobs = await extractJobsFromHtml(rawHtml, pageUrl, source);
         jobs = filterFresherOnly(jobs);
@@ -285,6 +287,10 @@ async function ollamaExtractAndSave(
     } catch (err) {
         log.error(`[OllamaExtractor] Failed for ${source}: ${(err as Error).message}`);
         return false;  // fall back to selector-based
+    } finally {
+        // W44: real extraction time, recorded where the work happens, so a
+        // budget can be checked against an actual crawl rather than a fixture.
+        recordStageDuration('extract', Number(process.hrtime.bigint() - extractionStartedAt) / 1e6);
     }
 
     if (jobs.length === 0) return false;

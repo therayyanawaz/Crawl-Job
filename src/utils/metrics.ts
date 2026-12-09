@@ -30,6 +30,13 @@ import { metricsSnapshotFile } from './statePaths.js';
 /** Where a snapshot came from: this process, the last flush, or nowhere. */
 export type MetricsSource = 'live' | 'file' | 'none';
 
+export interface StageTiming {
+    count: number;
+    p50Ms: number;
+    p95Ms: number;
+    maxMs: number;
+}
+
 export interface MetricsSnapshot {
     /**
      * 'live'  — counters from this process (a crawl is running here).
@@ -94,6 +101,8 @@ export interface MetricsSnapshot {
 
     /** p95 response time in ms over the last 100 requests. */
     p95ResponseTimeMs: number;
+    /** Per-stage wall-clock durations, recorded by the caller (W44). */
+    stageTimings: Record<string, StageTiming>;
 
     /** Peak memory usage recorded (RSS in MB). */
     peakMemoryMb: number;
@@ -152,6 +161,7 @@ const FLUSH_INTERVAL_MS = Number(process.env.METRICS_FLUSH_INTERVAL_MS ?? 120_00
 /** Call once at the very start of runCrawler(). */
 export function initMetrics(): void {
     metricsLive = true;
+    resetStageTimings();
     lastFlushedAt = null;
     crawlStartedAt = Date.now();
     requestsStarted = 0;
@@ -253,6 +263,49 @@ export function recordProxyFailure(): void {
     proxyFailures++;
 }
 
+// ─── Stage timings (W44) ─────────────────────────────────────────────────────
+//
+// Real stages are timed by the code that runs them, so a budget can be checked
+// against something that actually happened. Only the most recent window is kept
+// so memory is bounded on a long crawl.
+
+const STAGE_WINDOW = Number(process.env.STAGE_TIMING_WINDOW ?? 500);
+const stageSamples = new Map<string, number[]>();
+
+/** Records one real stage duration. Cheap enough to call per job. */
+export function recordStageDuration(stage: string, durationMs: number): void {
+    if (!Number.isFinite(durationMs) || durationMs < 0) return;
+    const samples = stageSamples.get(stage) ?? [];
+    samples.push(durationMs);
+    if (samples.length > STAGE_WINDOW) samples.shift();
+    stageSamples.set(stage, samples);
+}
+
+function percentile(sorted: number[], fraction: number): number {
+    if (sorted.length === 0) return 0;
+    const index = Math.max(0, Math.ceil(sorted.length * fraction) - 1);
+    return Math.round(sorted[index] * 10) / 10;
+}
+
+function summarizeStages(): Record<string, StageTiming> {
+    const out: Record<string, StageTiming> = {};
+    for (const [stage, samples] of stageSamples) {
+        const sorted = [...samples].sort((a, b) => a - b);
+        out[stage] = {
+            count: sorted.length,
+            p50Ms: percentile(sorted, 0.5),
+            p95Ms: percentile(sorted, 0.95),
+            maxMs: Math.round(sorted[sorted.length - 1] * 10) / 10,
+        };
+    }
+    return out;
+}
+
+/** Resets stage timings; used by init/close so one run cannot inherit another's. */
+export function resetStageTimings(): void {
+    stageSamples.clear();
+}
+
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
 
 /** Returns a point-in-time snapshot of all metrics. Pure read, no side effects. */
@@ -313,6 +366,7 @@ export function getMetricsSnapshot(): MetricsSnapshot {
         requestsPerMinute: rpmWindow.length,  // count within rolling 60s = RPM
         avgResponseTimeMs,
         p95ResponseTimeMs,
+        stageTimings: summarizeStages(),
         peakMemoryMb: Math.round(peakMemoryMb),
         currentMemoryMb,
         crawlStartedAt: startedAt,
@@ -404,6 +458,8 @@ export function loadMetricsSnapshot(filePath: string = METRICS_PATH): MetricsSna
             ? Math.round((merged.jobsDeduplicated / dedupCandidates) * 1000) / 10
             : null,
         requestsInFlight: Math.max(0, merged.requestsStarted - merged.requestsSucceeded - merged.requestsFailed),
+        // Older snapshots predate stage timings; absence is not a measurement.
+        stageTimings: typeof parsed.stageTimings === 'object' && parsed.stageTimings !== null ? parsed.stageTimings : {},
         flushedAt: flushedIso,
         statement: statementFor('file', completed, merged.requestsInFlight ?? 0, ageMinutes),
     };
@@ -430,6 +486,7 @@ export function blankSnapshot(): MetricsSnapshot {
         requestsPerMinute: 0,
         avgResponseTimeMs: 0,
         p95ResponseTimeMs: 0,
+        stageTimings: {},
         peakMemoryMb: 0,
         currentMemoryMb: 0,
         crawlStartedAt: null,
