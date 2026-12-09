@@ -14,8 +14,9 @@
  *   buildHtml(payload)  — pure function, no Playwright dependency
  */
 
+import { assertValidArtifact, validateCoverLetterHtml } from './artifactValidation.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve, dirname, basename, join } from 'node:path';
+import { resolve, dirname, basename, join, isAbsolute, relative } from 'node:path';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -312,7 +313,16 @@ export async function generateCoverLetter(args: string[] = []): Promise<void> {
         console.log(`📝 Building HTML...`);
 
         const html = buildHtml(payload);
-        const outputPath = resolve(payload.output_path);        // Write intermediate HTML for debugging
+        // W42: the output path comes from a JSON payload, which may be generated.
+        // A path outside the project would let a payload choose where to write.
+        const outputPath = resolve(payload.output_path);
+        const projectRoot = resolve(PROJECT_ROOT);
+        const rel = relative(projectRoot, outputPath);
+        if (rel.startsWith('..') || isAbsolute(rel)) {
+            throw new Error(`Refusing to write a cover letter outside the project root: ${outputPath}`);
+        }
+
+        // Write intermediate HTML for debugging
             const htmlPath = outputPath.replace(/\.pdf$/i, '.html');
             writeFileSync(htmlPath, html, 'utf-8');
         console.log(`📄 Intermediate HTML: ${htmlPath}`);

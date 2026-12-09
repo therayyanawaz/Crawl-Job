@@ -19,6 +19,7 @@
  *   inlineLocalFonts(html)
  */
 
+import { assertValidArtifact, validateRenderableHtml } from './artifactValidation.js';
 import { chromium } from 'playwright';
 import { resolve, dirname, relative, isAbsolute } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -255,6 +256,11 @@ export async function renderHtmlToPdf(
     const baseDir = opts.baseDir || process.cwd();
 
     mkdirSync(dirname(outputPath), { recursive: true });
+
+    // W42: the HTML handed to Chromium is generated (or read from a file a model
+    // or a scraper produced). Scripts, frames, forms and inline handlers have no
+    // place in a CV or cover letter, and Chromium would execute them.
+    assertValidArtifact('PDF source', validateRenderableHtml(html));
 
     html = await inlineLocalFonts(html);
 

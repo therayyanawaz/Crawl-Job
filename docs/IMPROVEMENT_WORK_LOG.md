@@ -499,6 +499,23 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Alerts leave a durable trail with per-channel delivery outcomes.
 - Proven: 387 passed with PostgreSQL.
 
+
+### 2026-12-09 — W42 (verified)
+
+- Added src/utils/artifactValidation.ts: one validator for generated artifacts — unfilled placeholders ({{TOKEN}}, [INSERT …], TODO:, placeholder tags), executable or scriptable markup (script/iframe/object/embed/form, javascript: and data:text/html URLs, inline on*= handlers), echoed instructions ('ignore previous instructions', 'system prompt', 'as an AI language model'), empty output, runaway length, and artifact file names that escape their directory.
+- Job reports are validated before they are written, and before a report number is allocated: the report must have a parseable **Score:** n/5 header, that header must agree with the evaluation's own score, and the report may state its score exactly once — so a model cannot quietly contradict itself or inject a second score line.
+- Report header fields (company, role, archetype, legitimacy, tool) are model output too; newlines are collapsed so a crafted company name cannot inject header lines.
+- Reports are now written atomically (temp file + rename) so an interrupted run cannot leave a truncated report that the tracker links to.
+- Cover letters: a template token the payload cannot fill is now an error instead of shipping a letter that reads 'Dear {{HIRING_MANAGER}}'; the generated letter is validated before it is written; and the output path from the JSON payload is confined to the project root instead of being able to write anywhere on disk.
+- PDFs: every HTML document handed to Chromium is checked first, so a scraped or generated document cannot execute script inside the rendering engine that produces the CV.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 394 passed, 0 failed, 0 skipped across 57 suites; tsc=0.
+- artifactSecurity suite (7): a clean report passes; a score that disagrees with the evaluation, a repeated score line and a missing score header are each rejected; placeholder, TODO, script, inline handler, javascript: URL and instruction-echo content are each caught; a source guard proves the evaluator validates before allocating a number, collapses header values and writes atomically; renderHtmlToPdf refuses executable HTML ('PDF source' guard) before launching the browser; an unfilled token or injected onerror handler fails cover-letter validation while a real letter renders escaped with no residual tokens; hostile file names cannot escape their directory.
+
+- Generated reports, cover letters and PDF sources are validated before they exist, and invalid output fails loudly.
+- Proven: 394 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

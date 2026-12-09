@@ -26,6 +26,8 @@
  *   - Automatically merged into applications.md via merge-tracker
  */
 
+import { assertValidArtifact, validateReportMarkdown } from '../utils/artifactValidation.js';
+import { writeFileAtomicSync } from '../utils/scanCommit.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
@@ -346,6 +348,31 @@ function saveReport(
     summary: ScoreSummary,
     modelName: string,
 ): string {
+    // W42: the header is model output too. A company or role containing a
+    // newline could inject a second **Score:** line, so header values are
+    // collapsed to a single line before anything is written.
+    const headerSafe = (value: unknown): string => String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+    const company = headerSafe(summary.company);
+    const role = headerSafe(summary.role);
+
+    const reportContent = [
+        `# Evaluation: ${company} — ${role}\n`,
+        `**Date:** ${new Date().toISOString().split('T')[0]}`,
+        `**Archetype:** ${headerSafe(summary.archetype)}`,
+        `**Score:** ${summary.score}/5`,
+        `**Legitimacy:** ${headerSafe(summary.legitimacy)}`,
+        `**PDF:** pending`,
+        `**Tool:** ${headerSafe(modelName)}\n`,
+        `---\n`,
+        evaluationText
+            .replace(/---SCORE_SUMMARY---[\s\S]*?---END_SUMMARY---/, '')
+            .trim(),
+    ].join('\n');
+
+    // W42: refuse to store a report with unfilled placeholders, embedded markup,
+    // echoed instructions, or a score that disagrees with the evaluation.
+    assertValidArtifact('job report', validateReportMarkdown(reportContent, { score: summary.score }));
+
     mkdirSync(REPORTS_DIR, { recursive: true });
 
     const num = nextReportNumber();
@@ -354,23 +381,9 @@ function saveReport(
     const filename = `${num}-${companySlug}-${today}.md`;
     const reportPath = join(REPORTS_DIR, filename);
 
-    const cleanEval = evaluationText
-        .replace(/---SCORE_SUMMARY---[\s\S]*?---END_SUMMARY---/, '')
-        .trim();
-
-    const reportContent = [
-        `# Evaluation: ${summary.company} — ${summary.role}\n`,
-        `**Date:** ${today}`,
-        `**Archetype:** ${summary.archetype}`,
-        `**Score:** ${summary.score}/5`,
-        `**Legitimacy:** ${summary.legitimacy}`,
-        `**PDF:** pending`,
-        `**Tool:** ${modelName}\n`,
-        `---\n`,
-        cleanEval,
-    ].join('\n');
-
-    writeFileSync(reportPath, reportContent, 'utf-8');
+    // W42: a report is written whole or not at all — an interrupted write must
+    // not leave a truncated report that the tracker later links to.
+    writeFileAtomicSync(reportPath, reportContent);
     console.log(`✅  Report saved: reports/${filename}`);
     const stale = join(REPORTS_DIR, `${num}-pending-${today}.md`);
     if (existsSync(stale)) {
