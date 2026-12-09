@@ -333,3 +333,39 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Verified: 230 passed, 0 failed, 5 skipped.
 - Still open: candidate policy from validated user configuration and the same
   rules inside the reverse ATS scanner (W35).
+
+## 2026-12-09 — W19 verified: JSON-LD, SERP hydration, paid admission
+
+- `src/sources/jsonLd.ts` is the one JSON-LD reader: arrays, `@graph` and nested
+  graphs, MonetaryAmount ranges in their own currency annualised by `unitText`,
+  every `jobLocation`, `employmentType`, and a boolean `directApply` that is
+  never used as a URL.
+- `src/sources/serpHydration.ts` hydrates up to 10 candidates per query with
+  concurrency 3 through the guarded transport. A page without JobPosting data
+  stays unhydrated and its reason is reported.
+- Serper drops generic hubs/blogs/company pages, keeps no invented company or
+  description, hydrates what it keeps, and reports completed/partial/empty.
+- `src/utils/paidAdmission.ts` reserves each paid request in a dated per-source
+  ledger before sending it. Invalid budgets, a corrupt ledger and a spent cap all
+  deny the request; the ledger write is atomic and an in-process queue serialises
+  reservations. Serper and JSearch send zero HTTP when a request is denied.
+- Verified: 241 passed / 0 failed / 5 skipped; the final run after W21 is 246.
+
+## 2026-12-09 — W21 verified: eligibility and candidate policy
+
+- `src/utils/matching.ts` gives word-boundary matching (intern vs International),
+  a separate workplace mode and location restriction phrases.
+- Block rules now beat `always_allow: Remote`, so Remote-US-only fails for an
+  India-eligible candidate; unknown location/description pass with a reason.
+- `src/utils/candidatePolicy.ts` reads the salary target, role priorities and
+  availability dates only from `config/profile.yml`. The example profile is not a
+  fallback, invalid values are dropped with a warning, an impossible calendar
+  date is refused, and an unknown or other-currency salary is not a verdict.
+- The reverse ATS scan uses the shared pipeline plus the salary target and prints
+  rejection reasons, policy source and the skip counts.
+- Verified: 246 passed / 0 failed / 5 skipped.
+
+## Next
+
+W20 (browser extractor completeness), then W22 (ranking corpus), W23-W35,
+W37, W38, W40-W48. W36, W39 and W43 still have recorded gaps.

@@ -6,8 +6,8 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 18,
-    "in_progress": 5,
+    "verified": 20,
+    "in_progress": 3,
     "pending": 25
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
@@ -682,7 +682,7 @@
     {
       "task_id": "W19",
       "title": "Repair direct HTTP/RSS/search discovery and credential quota handling",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "S23",
         "S24",
@@ -693,22 +693,33 @@
         "W16"
       ],
       "changes": [
-        "JSearch per-key cooldown and explicit source outcomes (earlier work) remain in force.",
-        "SERP hits are leads: generic hubs, blogs, company pages and search pages are recognised and dropped; widget/organic results keep an empty company and an empty description so they cannot count as usable jobs, and the source reports partial with a reason.",
-        "Keyword matching used by the direct sources is token-aware (shared with W21)."
+        "Added src/sources/jsonLd.ts: one parser for schema.org JobPosting data that follows arrays, @graph and nested graphs, reads MonetaryAmount ranges in their own currency, annualises by unitText, keeps every jobLocation and applicantLocationRequirement, maps employmentType, and never turns the boolean directApply into a URL.",
+        "Added src/sources/serpHydration.ts: a bounded (10 candidates, concurrency 3) hydration of SERP candidates through the guarded transport; a page is kept only when it publishes JobPosting data, and an unhydrated page is reported with its reason.",
+        "Serper: generic hubs/blogs/company pages are dropped, leads carry no invented company or description, candidates are hydrated before being counted, and the source reports completed/partial/completed_empty with a reason.",
+        "Added src/utils/paidAdmission.ts: dated per-source ledger, reservation before the request, fail-closed on invalid budget, corrupt ledger or spent cap, in-process serialisation, atomic write and corrupt-ledger quarantine that keeps the original file.",
+        "Serper and JSearch reserve each request; a denial sends zero HTTP and the source reports rate_limited/misconfigured with the admission reason.",
+        "googleSerp now uses the shared JSON-LD parser instead of its inline block."
       ],
       "tests": [
-        "node tests/run.mjs -> 230 passed, 0 failed, 5 skipped",
-        "eligibility suite: generic SERP URL classification and a mocked SERP response yielding one lead with empty company/description and status partial"
+        "node tests/run.mjs -> 241 passed, 0 failed, 5 skipped (34 suites); full run after W21 policy work: 246 passed",
+        "w19w21 suite: nested @graph posting, MonetaryAmount monthly->annual, directApply ignored, array jobLocation with TELECOMMUTE, invalid JSON-LD, hydration success/failure and cap, request budget, per-source spend kept, invalid budget and corrupt ledger denied, Serper zero outbound calls when denied, Serper hydration end to end, scanner eligibility"
       ],
       "evidence_paths": [
+        "src/sources/jsonLd.ts",
+        "src/sources/serpHydration.ts",
         "src/sources/serperApi.ts",
         "src/sources/jsearchApi.ts",
-        "tests/eligibility.spec.js"
+        "src/sources/googleSerp.ts",
+        "src/utils/paidAdmission.ts",
+        "tests/w19w21.spec.js",
+        "docs/CONFIGURATION.md"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
-      "blockers": [],
-      "next_action": "Wire the shared JSON-LD @graph/MonetaryAmount parsing and the fail-closed paid-request admission shared with W29; then hydrate SERP candidates through a detail fetch."
+      "blockers": [
+        "Only 10 candidates per query are hydrated; pages without JSON-LD stay unhydrated and are reported, not guessed.",
+        "No live Serper or JSearch request was made, and no spend was incurred."
+      ],
+      "next_action": "None for code. Durable multi-process accounting and model pricing move to W29."
     },
     {
       "task_id": "W20",
@@ -730,7 +741,7 @@
     {
       "task_id": "W21",
       "title": "Implement shared eligibility and structured compensation",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "CX-04",
         "CX-05",
@@ -743,23 +754,30 @@
         "W07"
       ],
       "changes": [
-        "Structured compensation parsing (currency, scale, period, annualisation) with unknown values kept unknown (earlier work).",
-        "Added src/utils/matching.ts: word-boundary keyword matching, so \"intern\" no longer matches \"International\"; workplace mode is parsed separately from geography; a location restriction phrase pins eligibility to the named place.",
-        "Location filter now applies block rules before always_allow, so \"Remote - United States only\" fails a US block even when Remote is always allowed; unknown location/description pass with an explicit reason kept on the verdict."
+        "Word-boundary keyword matching, workplace mode parsed separately from geography, and location restriction phrases (src/utils/matching.ts).",
+        "Location filter applies block rules before always_allow, so Remote-US-only fails a US block; unknown location/description pass with an explicit reason on the verdict.",
+        "Added src/utils/candidatePolicy.ts: the salary target, role priorities and availability dates come only from config/profile.yml, invalid values are dropped with a warning, and the example profile is never used as a fallback.",
+        "The reverse ATS scan now runs the shared pipeline plus the salary target check instead of its own substring filters, counts unknown-date/ineligible/duplicate skips and prints the rejection reasons and the policy source."
       ],
       "tests": [
-        "node tests/run.mjs -> 230 passed, 0 failed, 5 skipped",
-        "eligibility suite (7): LPA/monthly/decimal salary vs annual INR, unmatched currency and unknown salary, intern word boundary, Remote-US-only vs plain Remote vs Remote-India, unknown-location reason, SERP policy"
+        "node tests/run.mjs -> 246 passed, 0 failed, 5 skipped (35 suites)",
+        "eligibility suite: LPA/monthly/decimal salary, unmatched currency, intern word boundary, Remote-US-only, unknown-location reason, SERP lead policy",
+        "candidatePolicy suite (5): missing profile, valid profile with an impossible graduation date, invalid compensation values, salary below target vs unknown vs other currency, role priority soft signal"
       ],
       "evidence_paths": [
-        "src/utils/compensation.ts",
         "src/utils/matching.ts",
         "src/utils/filterPipeline.ts",
-        "tests/eligibility.spec.js"
+        "src/utils/candidatePolicy.ts",
+        "src/utils/reverseAtsScanner.ts",
+        "tests/eligibility.spec.js",
+        "tests/candidatePolicy.spec.js",
+        "docs/CONFIGURATION.md"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
-      "blockers": [],
-      "next_action": "Move candidate availability/role priorities/salary target into validated user configuration and apply the same rules in the reverse ATS scanner (W35)."
+      "blockers": [
+        "Availability and graduation dates are validated and exposed, but no posting supplies a start date, so they do not change a verdict yet."
+      ],
+      "next_action": "None for code. The same policy is reused by evaluation and the reverse scan; scoring quality is W22."
     },
     {
       "task_id": "W22",
@@ -1332,8 +1350,8 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 18,
-    "in_progress": 5,
+    "verified": 20,
+    "in_progress": 3,
     "pending": 25,
     "total": 48
   }
