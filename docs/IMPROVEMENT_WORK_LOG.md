@@ -426,6 +426,22 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Also fixes: archiving on Windows previously failed outright.
 - Proven: 367 passed with PostgreSQL.
 
+
+### 2026-12-09 — W38 (verified)
+
+- Added src/utils/s3Signing.ts: one SigV4 implementation that derives the canonical URI, query string and headers from the URL actually requested, so the signature and the request can never disagree.
+- Repaired the signing defects: (a) path-style endpoints signed /<key> while sending /<bucket>/<key>; (b) object keys were never URI-encoded, so keys with spaces or reserved characters could not be signed correctly; (c) an endpoint query string was ignored; (d) header values were signed without whitespace normalisation.
+- The signer is proven against the AWS documented test vector (signature f0e8bdb8… for the 2013-05-24 GET example) rather than against itself.
+- Uploads now prove backup identity: after the PUT, a signed HEAD reads back the object's size, ETag and x-amz-meta-sha256, and compareBackupIdentity() compares them with the local file. A PUT that is accepted but not verifiably stored is reported as failed, and the manifest is left unstamped so the upload is retried.
+- The manifest stamp now records uploadedSha256 and uploadedBytes, is written atomically, and unseals the read-only manifest before writing and re-seals it afterwards (W37 sealed manifests, which would otherwise have made every successful upload fail at the stamp).
+
+**Tests**
+- Full suite with scratch PostgreSQL: 373 passed, 0 failed, 0 skipped across 53 suites; tsc=0.
+- s3Signing suite (6): the signature matches the AWS documented test vector and the credential scope is correct; path-style endpoints sign /<bucket>/<key> while virtual-hosted signs /<key>; keys with spaces and reserved characters are encoded per SigV4 and query parameters are sorted and encoded; two different requests never share a signature and host is signed; backup identity is proven by size, MD5 ETag and sha256 metadata — size mismatch, checksum mismatch and a missing ETag all fail while a multipart ETag falls back to the recorded metadata; source guard that the uploader signs what it sends, verifies the stored object before stamping, does not keep a second hand-rolled signer, unseals the sealed manifest and compares the upload against the local file.
+
+- Cloud uploads are signed correctly and the stored object is proven to be the archive sent.
+- Proven: 373 passed with PostgreSQL; SigV4 matches the AWS test vector.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

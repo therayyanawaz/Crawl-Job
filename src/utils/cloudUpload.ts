@@ -38,7 +38,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
-import * as crypto from 'crypto';
 import { log } from 'crawlee';
 import type { ArchiveManifest } from './archive.js';
 import 'dotenv/config';
@@ -56,141 +55,131 @@ const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR ?? path.join(process.cwd(), 
 const ARCHIVES_ROOT = path.join(STORAGE_DIR, 'archives');
 
 // ─── SigV4 Implementation ─────────────────────────────────────────────────────
+// W38: signing lives in s3Signing.ts and is derived from the URL actually sent.
 
-function hmac(key: Buffer | string, data: string): Buffer {
-    return crypto.createHmac('sha256', key).update(data).digest();
-}
-
-function sha256hex(data: string | Buffer): string {
-    return crypto.createHash('sha256').update(data).digest('hex');
-}
-
-function buildSigningKey(secretKey: string, dateStamp: string, region: string, service: string): Buffer {
-    const kDate = hmac(`AWS4${secretKey}`, dateStamp);
-    const kRegion = hmac(kDate, region);
-    const kService = hmac(kRegion, service);
-    return hmac(kService, 'aws4_request');
-}
-
-function pad2(n: number): string { return n.toString().padStart(2, '0'); }
-
-function isoDate(d: Date): string {
-    return `${d.getUTCFullYear()}${pad2(d.getUTCMonth() + 1)}${pad2(d.getUTCDate())}`;
-}
-
-function isoDateTime(d: Date): string {
-    return `${isoDate(d)}T${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}${pad2(d.getUTCSeconds())}Z`;
-}
+import { compareBackupIdentity, md5Hex, objectUrl, sha256Hex, signRequest } from './s3Signing.js';
 
 /**
- * Builds a presigned PUT URL and signed headers for a single S3 object upload.
- * Returns the {url, headers} needed to call https.request directly.
+ * Signs a PUT of `body` to `bucket/key` and returns everything needed to send it.
+ * The canonical URI comes from the same URL that will be requested, so
+ * path-style endpoints sign /<bucket>/<key> instead of /<key>.
  */
-function buildPutHeaders(
-    bucket: string,
-    objectKey: string,
-    region: string,
-    endpoint: string,
-    accessKey: string,
-    secretKey: string,
-    fileBuffer: Buffer
-): { url: string; headers: Record<string, string> } {
-    const now = new Date();
-    const dateStamp = isoDate(now);
-    const dateTimeStamp = isoDateTime(now);
-
-    const host = endpoint
-        ? new URL(endpoint).host
-        : `${bucket}.s3.${region}.amazonaws.com`;
-
-    const url = endpoint
-        ? `${endpoint}/${bucket}/${objectKey}`
-        : `https://${bucket}.s3.${region}.amazonaws.com/${objectKey}`;
-
-    const payloadHash = sha256hex(fileBuffer);
-
-    const headers: Record<string, string> = {
-        'Host': host,
-        'Content-Type': 'application/gzip',
-        'Content-Length': String(fileBuffer.length),
-        'x-amz-date': dateTimeStamp,
-        'x-amz-content-sha256': payloadHash,
-        'x-amz-storage-class': 'STANDARD_IA',  // Infrequent Access — cheaper for cold archives
-    };
-
-    // Canonical headers (sorted alphabetically by header name, lowercase)
-    const sortedHeaderNames = Object.keys(headers).map((h) => h.toLowerCase()).sort();
-    const canonicalHeaders = sortedHeaderNames
-        .map((h) => `${h}:${headers[Object.keys(headers).find((k) => k.toLowerCase() === h)!]}\n`)
-        .join('');
-    const signedHeaders = sortedHeaderNames.join(';');
-
-    const canonicalRequest = [
-        'PUT',
-        `/${objectKey}`,
-        '',   // no query string
-        canonicalHeaders,
-        signedHeaders,
-        payloadHash,
-    ].join('\n');
-
-    const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
-    const stringToSign = [
-        'AWS4-HMAC-SHA256',
-        dateTimeStamp,
-        credentialScope,
-        sha256hex(canonicalRequest),
-    ].join('\n');
-
-    const signingKey = buildSigningKey(secretKey, dateStamp, region, 's3');
-    const signature = hmac(signingKey, stringToSign).toString('hex');
-
-    const authHeader = [
-        `AWS4-HMAC-SHA256 Credential=${accessKey}/${credentialScope}`,
-        `SignedHeaders=${signedHeaders}`,
-        `Signature=${signature}`,
-    ].join(', ');
-
-    return {
+export function buildPutRequest(input: {
+    bucket: string;
+    objectKey: string;
+    region: string;
+    endpoint?: string | null;
+    accessKey: string;
+    secretKey: string;
+    body: Buffer;
+    sha256: string;
+    now?: Date;
+}): { url: URL; headers: Record<string, string>; signature: string } {
+    const url = objectUrl({ bucket: input.bucket, key: input.objectKey, region: input.region, endpoint: input.endpoint });
+    const signed = signRequest({
+        method: 'PUT',
         url,
-        headers: { ...headers, 'Authorization': authHeader },
-    };
+        headers: {
+            'Content-Type': 'application/gzip',
+            'Content-Length': String(input.body.length),
+            'x-amz-storage-class': 'STANDARD_IA',
+            // Recorded so a multipart ETag can still be checked against it.
+            'x-amz-meta-sha256': input.sha256,
+        },
+        payloadHash: input.sha256,
+        accessKey: input.accessKey,
+        secretKey: input.secretKey,
+        region: input.region,
+        now: input.now,
+    });
+    return { url, headers: signed.headers, signature: signed.signature };
 }
 
-// ─── HTTP PUT helper ──────────────────────────────────────────────────────────
+/** Signs a HEAD of an uploaded object, so the identity of the backup can be read back. */
+function buildHeadRequest(input: {
+    bucket: string;
+    objectKey: string;
+    region: string;
+    endpoint?: string | null;
+    accessKey: string;
+    secretKey: string;
+    now?: Date;
+}): { url: URL; headers: Record<string, string> } {
+    const url = objectUrl({ bucket: input.bucket, key: input.objectKey, region: input.region, endpoint: input.endpoint });
+    const signed = signRequest({
+        method: 'HEAD',
+        url,
+        headers: {},
+        payloadHash: sha256Hex(''),
+        accessKey: input.accessKey,
+        secretKey: input.secretKey,
+        region: input.region,
+        now: input.now,
+    });
+    return { url, headers: signed.headers };
+}
 
-function httpPut(url: string, headers: Record<string, string>, body: Buffer): Promise<number> {
+// ─── HTTP helpers ─────────────────────────────────────────────────────────────
+
+interface RawResponse {
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    body: string;
+}
+
+function requestWith(url: URL, method: string, headers: Record<string, string>, body?: Buffer): Promise<number> {
+    return sendRequest(url, method, headers, body).then((res) => {
+        if (res.status >= 300) throw new Error(`HTTP ${res.status}: ${res.body.slice(0, 200)}`);
+        return res.status;
+    });
+}
+
+function sendRequest(url: URL, method: string, headers: Record<string, string>, body?: Buffer): Promise<RawResponse> {
     return new Promise((resolve, reject) => {
-        const parsed = new URL(url);
-        const isHttps = parsed.protocol === 'https:';
+        const isHttps = url.protocol === 'https:';
         const transport = isHttps ? https : http;
-
         const opts = {
-            hostname: parsed.hostname,
-            port: parsed.port || (isHttps ? 443 : 80),
-            path: parsed.pathname + parsed.search,
-            method: 'PUT',
+            hostname: url.hostname,
+            port: url.port || (isHttps ? 443 : 80),
+            path: url.pathname + url.search,
+            method,
             headers,
             timeout: 120_000, // 2 min — large archives on slow connections
         };
-
         const req = transport.request(opts, (res) => {
             let data = '';
-            res.on('data', (c) => data += c);
-            res.on('end', () => {
-                if (res.statusCode && res.statusCode < 300) {
-                    resolve(res.statusCode!);
-                } else {
-                    reject(new Error(`HTTP ${res.statusCode}: ${data.slice(0, 200)}`));
-                }
-            });
+            res.on('data', (c) => (data += c));
+            res.on('end', () =>
+                resolve({ status: res.statusCode ?? 0, headers: res.headers as any, body: data }),
+            );
         });
-
         req.on('error', reject);
-        req.on('timeout', () => { req.destroy(); reject(new Error('Upload timed out')); });
-        req.write(body);
+        req.on('timeout', () => {
+            req.destroy();
+            reject(new Error(`${method} timed out`));
+        });
+        if (body) req.write(body);
         req.end();
     });
+}
+
+/** Reads back the stored object's size, checksum and metadata. */
+async function headObject(
+    url: URL,
+    headers: Record<string, string>,
+): Promise<{ contentLength: number | null; etag: string | null; metadataSha256: string | null }> {
+    const res = await sendRequest(url, 'HEAD', headers);
+    if (res.status >= 300) throw new Error(`HEAD HTTP ${res.status}`);
+    const header = (name: string): string | null => {
+        const value = res.headers[name];
+        return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
+    };
+    const length = header('content-length');
+    return {
+        contentLength: length === null ? null : Number(length),
+        etag: header('etag'),
+        metadataSha256: header('x-amz-meta-sha256'),
+    };
 }
 
 // ─── Main Exports ──────────────────────────────────────────────────────────────
@@ -221,26 +210,73 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
     }
 
     const fileBuffer = fs.readFileSync(archivePath);
-    const objectKey = path.relative(STORAGE_DIR, archivePath).replace(/\\/g, '/');
+    const objectKey = path.relative(STORAGE_DIR, archivePath).split(path.sep).join('/');
     const relPath = path.relative(process.cwd(), archivePath);
+    const sha256 = sha256Hex(fileBuffer);
 
     log.info(`[CloudUpload] Uploading ${relPath} → s3://${S3_BUCKET}/${objectKey} (${(fileBuffer.length / 1_048_576).toFixed(2)} MB)…`);
 
     try {
-        const { url, headers } = buildPutHeaders(
-            S3_BUCKET, objectKey, S3_REGION, ENDPOINT, ACCESS_KEY, SECRET_KEY, fileBuffer
+        const request = buildPutRequest({
+            bucket: S3_BUCKET,
+            objectKey,
+            region: S3_REGION,
+            endpoint: ENDPOINT,
+            accessKey: ACCESS_KEY,
+            secretKey: SECRET_KEY,
+            body: fileBuffer,
+            sha256,
+        });
+
+        const statusCode = await requestWith(request.url, 'PUT', request.headers, fileBuffer);
+        log.info(`[CloudUpload] PUT ${relPath} → HTTP ${statusCode}. Verifying the stored object…`);
+
+        // W38: an accepted PUT is not a backup. Read the object back and prove it
+        // is the file we sent before the manifest is stamped as uploaded.
+        const head = buildHeadRequest({
+            bucket: S3_BUCKET,
+            objectKey,
+            region: S3_REGION,
+            endpoint: ENDPOINT,
+            accessKey: ACCESS_KEY,
+            secretKey: SECRET_KEY,
+        });
+        const observed = await headObject(head.url, head.headers);
+        const identity = compareBackupIdentity(
+            { objectKey, localBytes: fileBuffer.length, localMd5: md5Hex(fileBuffer) },
+            observed,
+            sha256,
         );
+        if (!identity.ok) {
+            log.error(
+                `[CloudUpload] ✗ ${relPath} was accepted but is not verifiably stored: ${identity.problems.join('; ')}. ` +
+                'The manifest was left unstamped so the upload is retried.',
+            );
+            return false;
+        }
 
-        const statusCode = await httpPut(url, headers, fileBuffer);
-        log.info(`[CloudUpload] ✓ Uploaded ${relPath} → s3://${S3_BUCKET}/${objectKey} (HTTP ${statusCode}).`);
+        log.info(`[CloudUpload] ✓ Verified ${relPath} at s3://${S3_BUCKET}/${objectKey} (ETag ${observed.etag ?? 'n/a'}).`);
 
-        // Stamp the manifest so cleanup.ts knows this archive is backed up
-        const manifestPath = archivePath.replace('.tar.gz', '.manifest.json');
+        // Stamp the manifest so cleanup.ts knows this archive is backed up.
+        // W37 sealed the manifest read-only, so it is unsealed for the stamp and
+        // sealed again immediately.
+        const manifestPath = archivePath.replace(/\.tar\.gz$/, '.manifest.json');
         if (fs.existsSync(manifestPath)) {
-            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as ArchiveManifest & { uploadedAt?: string; s3Key?: string };
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as ArchiveManifest & {
+                uploadedAt?: string;
+                s3Key?: string;
+                uploadedSha256?: string;
+                uploadedBytes?: number;
+            };
             manifest.uploadedAt = new Date().toISOString();
             manifest.s3Key = `s3://${S3_BUCKET}/${objectKey}`;
-            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+            manifest.uploadedSha256 = sha256;
+            manifest.uploadedBytes = fileBuffer.length;
+            try { fs.chmodSync(manifestPath, 0o644); } catch { /* Windows */ }
+            const tmp = `${manifestPath}.${process.pid}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf-8');
+            fs.renameSync(tmp, manifestPath);
+            try { fs.chmodSync(manifestPath, 0o444); } catch { /* Windows */ }
         }
 
         return true;

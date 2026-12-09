@@ -1364,7 +1364,7 @@
     {
       "task_id": "W38",
       "title": "Repair cloud upload signing and verify backup identity",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-15",
         "OPS-16"
@@ -1372,12 +1372,28 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/s3Signing.ts: one SigV4 implementation that derives the canonical URI, query string and headers from the URL actually requested, so the signature and the request can never disagree.",
+        "Repaired the signing defects: (a) path-style endpoints signed /<key> while sending /<bucket>/<key>; (b) object keys were never URI-encoded, so keys with spaces or reserved characters could not be signed correctly; (c) an endpoint query string was ignored; (d) header values were signed without whitespace normalisation.",
+        "The signer is proven against the AWS documented test vector (signature f0e8bdb8… for the 2013-05-24 GET example) rather than against itself.",
+        "Uploads now prove backup identity: after the PUT, a signed HEAD reads back the object's size, ETag and x-amz-meta-sha256, and compareBackupIdentity() compares them with the local file. A PUT that is accepted but not verifiably stored is reported as failed, and the manifest is left unstamped so the upload is retried.",
+        "The manifest stamp now records uploadedSha256 and uploadedBytes, is written atomically, and unseals the read-only manifest before writing and re-seals it afterwards (W37 sealed manifests, which would otherwise have made every successful upload fail at the stamp)."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 373 passed, 0 failed, 0 skipped across 53 suites; tsc=0.",
+        "s3Signing suite (6): the signature matches the AWS documented test vector and the credential scope is correct; path-style endpoints sign /<bucket>/<key> while virtual-hosted signs /<key>; keys with spaces and reserved characters are encoded per SigV4 and query parameters are sorted and encoded; two different requests never share a signature and host is signed; backup identity is proven by size, MD5 ETag and sha256 metadata — size mismatch, checksum mismatch and a missing ETag all fail while a multipart ETag falls back to the recorded metadata; source guard that the uploader signs what it sends, verifies the stored object before stamping, does not keep a second hand-rolled signer, unseals the sealed manifest and compares the upload against the local file."
+      ],
+      "evidence_paths": [
+        "src/utils/s3Signing.ts",
+        "src/utils/cloudUpload.ts",
+        "tests/s3Signing.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "The upload path is proven by vector tests and a signed-request unit test but never exercised against a live bucket — no cloud credentials are used in this work, and a real PUT cannot be verified offline."
+      ],
+      "next_action": "W39 (in progress) then W40.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W39",
@@ -1615,9 +1631,9 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 37,
+    "verified": 38,
     "in_progress": 2,
-    "pending": 9,
+    "pending": 8,
     "total": 48
   }
 }
