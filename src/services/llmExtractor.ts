@@ -3,6 +3,9 @@ import crypto from 'crypto';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { DEFAULT_RETRY_POLICY, describeHealthProbe, retryFetch } from './llmClient.js';
 import { groundExtraction } from './grounding.js';
+
+/** Bump when the extraction prompt or record schema changes; invalidates the cache. */
+export const EXTRACTION_PROMPT_VERSION = 'extract-v1';
 import { getCachedResult, setCachedResult } from '../utils/llmCache.js';
 import { getDailySpend, isBudgetExceeded, recordTokenUsage } from '../utils/costGuard.js';
 
@@ -510,10 +513,20 @@ async function _extractWithConfig(
         ? { ...config, baseUrl: overrideBaseUrl }
         : config;
 
-    const cached = getCachedResult(html);
-    if (cached) {
-        console.info(`[LLMCache] Cache hit for ${sourceName} (provider: ${cached.provider}, model: ${cached.modelId})`);
-        return (cached.jobs as OllamaJobRecord[]).map((j) =>
+    // W28: the scope is part of the key, so a different model cannot inherit an
+    // extraction it never performed.
+    const cacheScope = {
+        provider: activeConfig.provider,
+        modelId: activeConfig.modelId,
+        promptVersion: EXTRACTION_PROMPT_VERSION,
+    };
+    const cached = getCachedResult(html, cacheScope);
+    if (cached.hit && cached.entry) {
+        console.info(
+            `[LLMCache] Cache hit for ${sourceName} (provider: ${cached.entry.scope.provider}, ` +
+            `model: ${cached.entry.scope.modelId}, prompt: ${cached.entry.scope.promptVersion})`
+        );
+        return (cached.entry.jobs as OllamaJobRecord[]).map((j) =>
             sanitizeJobRecord(j as Partial<OllamaJobRecord>, pageUrl, sourceName)
         );
     }
@@ -594,7 +607,7 @@ async function _extractWithConfig(
                 `Dropped ${grounded.rejected.length}/${grounded.checked} ungrounded record(s) from ${sourceName} (${reasons})`
             );
         }
-        setCachedResult(html, grounded.accepted, activeConfig.provider, activeConfig.modelId);
+        setCachedResult(html, grounded.accepted, cacheScope);
         return grounded.accepted;
     } finally {
         llmQueueDepth--;

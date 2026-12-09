@@ -296,6 +296,12 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Evaluations that cite invented job-description text are refused.
 - Proven: 302 passed with PostgreSQL.
 
+### 2026-12-09 — W28 (verified)
+
+- A cache hit now means the same inputs produced it.
+- Versioned, atomic and bounded: corruption and growth are handled, not assumed away.
+- Proven: 308 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

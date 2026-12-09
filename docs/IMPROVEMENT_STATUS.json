@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 27,
+    "verified": 28,
     "in_progress": 3,
-    "pending": 18
+    "pending": 17
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -1017,7 +1017,7 @@
     {
       "task_id": "W28",
       "title": "Make extraction caches scoped, versioned and recoverable",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S18",
         "RT-24"
@@ -1025,12 +1025,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "llmCache is now keyed by content hash plus the full scope (provider, model id, prompt version, source) and a schema version; a different model or prompt cannot receive another's extraction.",
+        "Entries record their scope and schema version; a mismatch or unreadable entry is quarantined (renamed out of the live namespace) instead of being trusted.",
+        "Writes are atomic via a temp file and rename, so a kill mid-write cannot leave a half JSON entry that later reads as a hit.",
+        "Expired, unreadable and over-cap entries are pruned (LLM_CACHE_MAX_ENTRIES, default 2000, oldest first), giving the cache a bounded size.",
+        "llmExtractor exports EXTRACTION_PROMPT_VERSION and passes a scoped lookup/write; cache-hit logs report the entry's own scope."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 308 passed, 0 failed, 0 skipped across 43 suites; tsc=0.",
+        "llmCache suite (6): same-scope hit while another model and another prompt version miss; corrupt JSON quarantined and removed; pre-versioning entry invalidated; expired entry is a miss and prune deletes it; writes leave no temp file and exactly one entry; source guard that the extractor uses a scoped key and a prompt version."
+      ],
+      "evidence_paths": [
+        "src/utils/llmCache.ts",
+        "src/services/llmExtractor.ts",
+        "tests/llmCache.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Cache invalidation depends on humans bumping EXTRACTION_PROMPT_VERSION when prompts change; the prompt text is not hashed automatically."
+      ],
+      "next_action": "W29."
     },
     {
       "task_id": "W29",
@@ -1465,7 +1480,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:59:35.215Z",
+  "last_updated": "2026-12-09T11:03:14.891Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,
