@@ -23,6 +23,7 @@
     "typecheck": "tsc --noEmit",
     "preflight": "node dist/utils/preflight.js",
     "preflight:json": "node dist/utils/preflight.js --json",
+    "ci:check": "node scripts/check-workflows.mjs",
     "test": "npm run build && node tests/run.mjs",
     "test:verbose": "npm run build && node tests/run.mjs --verbose",
     "test:watch": "node --watch tests/run.mjs",

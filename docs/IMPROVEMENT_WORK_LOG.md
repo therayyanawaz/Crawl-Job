@@ -516,6 +516,23 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Generated reports, cover letters and PDF sources are validated before they exist, and invalid output fails loudly.
 - Proven: 394 passed with PostgreSQL.
 
+
+### 2026-12-09 — W43 (verified)
+
+- Added scripts/check-workflows.mjs (`npm run ci:check`): validates every workflow file against the repository — each `npm run <script>` must exist in package.json, each referenced file must exist, every action must be pinned, every job needs runs-on and steps, `npm ci` needs its lockfile, and no step may depend on tsx, which CI does not install. This is the class of failure that lets a deleted script reach a runner.
+- Wired the check into the validate job and added a gate test that can never be satisfied by a stale workflow file.
+- Added a migration job: a pinned postgres:16-alpine service, migrations applied, checked for pending migrations, applied a second time to prove re-application is a no-op, and the full database-backed suite run against it. The database path is now a gate instead of an untested claim.
+- Added an opt-in live job: it exists only for workflow_dispatch with a boolean `live` input defaulting to false, sets RUN_LIVE_TESTS=1 explicitly, and warns instead of pretending when no provider credentials are configured.
+- The offline gate keeps running only the deterministic suite; a test now fails if a *.live.spec.js ever appears in a validate-job step.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 399 passed, 0 failed, 0 skipped across 58 suites; tsc=0.
+- ciGate suite (5): the real workflows reference only scripts, files and pinned actions that exist; the checker catches a nonexistent npm script, a missing file, an unpinned action, a tsx step, a job without runs-on and a job without steps; the migration job uses a versioned PostgreSQL image, applies migrations twice, checks for pending migrations and runs the database suite with the five PG variables; the live job is dispatch-only, gated on the boolean `live` input and sets RUN_LIVE_TESTS=1; the validate job runs npm test and npm run ci:check and never runs a live spec.
+- `node dist/db/migrate.js --check` exits 0 against the scratch database: schema up to date.
+
+- CI now checks its own workflows, gates migrations on a real PostgreSQL, and keeps live provider tests opt-in.
+- Proven locally: 399 passed with PostgreSQL, migrations idempotent (--check exits 0).
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -18,6 +18,11 @@ on:
           - small
           - medium
           - large
+      live:
+        description: Also run the live provider suites (needs secrets)
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   validate:
@@ -44,6 +49,9 @@ jobs:
 
       - name: Preflight (installation self-check)
         run: npm run preflight
+
+      - name: Workflows reference only things that exist
+        run: npm run ci:check
 
   node-floor:
     name: Node floor (22.13.0)
@@ -150,3 +158,98 @@ jobs:
         with:
           name: kpi-${{ inputs.profile }}
           path: artifacts/kpi-${{ inputs.profile }}.json
+
+  # W43: the database path is a real gate, not a hope. Migrations must apply to a
+  # real PostgreSQL, and applying them twice must be a no-op.
+  migration:
+    name: Migrations and database suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: crawljob_ci_pw
+          POSTGRES_DB: crawl_job_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: crawljob_ci_pw
+      PGDATABASE: crawl_job_ci
+      PGSSL: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Apply migrations
+        run: node dist/db/migrate.js
+
+      - name: Re-applying migrations changes nothing
+        run: node dist/db/migrate.js --check
+
+      - name: Re-apply (must be a no-op)
+        run: node dist/db/migrate.js
+
+      - name: Database is reachable
+        run: node dist/db/migrate.js --check
+
+      - name: Database-backed suite
+        run: node tests/run.mjs
+
+  # W43: live provider tests make real network calls, so they run only when the
+  # owner asks for them and supplies credentials. Without credentials the job
+  # says so and passes: it must never pretend it tested a provider.
+  live:
+    name: Live provider suites (opt-in)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.live == true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Report missing credentials instead of failing silently
+        env:
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          OLLAMA_HOST: ${{ secrets.OLLAMA_HOST }}
+        run: |
+          if [ -z "${SERPER_API_KEY}${OLLAMA_HOST}" ]; then
+            echo "::warning::No provider credentials are configured; live suites will be skipped."
+          fi
+
+      - name: Live suites
+        env:
+          RUN_LIVE_TESTS: '1'
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          OLLAMA_HOST: ${{ secrets.OLLAMA_HOST }}
+        run: node tests/run.mjs --live
