@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "note": "What this repository actually does, with the file that implements it, the test that proves it and the limitation an operator should know. Statuses: implemented (works and is tested), partial (works with a documented limit), manual (needs a human step), not_implemented (does not exist).",
+  "capabilities": [
+    {
+      "id": "crawl.portals",
+      "name": "Headless crawl of the configured job portals",
+      "status": "implemented",
+      "where": [
+        "src/orchestrator.ts",
+        "src/routes.ts",
+        "config/portals.example.yml"
+      ],
+      "verified_by": [
+        "tests/extractors.spec.js",
+        "tests/portals.spec.js"
+      ],
+      "limitations": [
+        "A portal that changes its markup breaks its selectors until the config is updated.",
+        "Live portal behaviour is only exercised by the opt-in live suite."
+      ]
+    },
+    {
+      "id": "crawl.llm_extraction",
+      "name": "LLM-assisted extraction of job records from page HTML",
+      "status": "partial",
+      "where": [
+        "src/services/llmExtractor.ts",
+        "src/services/ollamaExtractor.ts"
+      ],
+      "verified_by": [
+        "tests/llmClient.spec.js",
+        "tests/llmCache.spec.js"
+      ],
+      "limitations": [
+        "Requires a local Ollama instance; without it the crawl falls back to selector extraction.",
+        "Extractor output is validated structurally, not against the page."
+      ]
+    },
+    {
+      "id": "identity.dedup",
+      "name": "Duplicate suppression by canonical URL, source id and content",
+      "status": "partial",
+      "where": [
+        "src/domain/identity.ts",
+        "src/utils/dedupStore.ts"
+      ],
+      "verified_by": [
+        "tests/identity.spec.js",
+        "tests/dedup.spec.js"
+      ],
+      "limitations": [
+        "Weak content matching is token coverage, so a rewritten posting can slip through.",
+        "The seen-URL cache trims at 50k entries."
+      ]
+    },
+    {
+      "id": "persist.postgres",
+      "name": "Durable job persistence in PostgreSQL with a dead-letter fallback",
+      "status": "implemented",
+      "where": [
+        "src/utils/jobStore.ts",
+        "src/utils/resilientPersist.ts",
+        "src/utils/persistenceDeadLetter.ts"
+      ],
+      "verified_by": [
+        "tests/persistenceQueue.spec.js",
+        "tests/lifecycle.spec.js"
+      ],
+      "limitations": [
+        "A database is required; without one every job becomes a dead-letter record."
+      ]
+    },
+    {
+      "id": "evaluate.reports",
+      "name": "Job evaluation reports written to markdown",
+      "status": "implemented",
+      "where": [
+        "src/services/jdEvaluator.ts",
+        "src/utils/artifactValidation.ts"
+      ],
+      "verified_by": [
+        "tests/artifactSecurity.spec.js",
+        "tests/reportArtifacts.spec.js"
+      ],
+      "limitations": [
+        "The validation gate checks structure (score, title, placeholders), not whether the reasoning is true."
+      ]
+    },
+    {
+      "id": "evaluate.cover_letters",
+      "name": "Cover letters rendered to HTML and PDF",
+      "status": "partial",
+      "where": [
+        "src/utils/coverLetterGenerator.ts",
+        "src/utils/pdfGenerator.ts"
+      ],
+      "verified_by": [
+        "tests/artifactSecurity.spec.js"
+      ],
+      "limitations": [
+        "PDF rendering needs a Chromium build that Playwright can launch.",
+        "Output paths outside the project root are refused."
+      ]
+    },
+    {
+      "id": "ops.metrics_health",
+      "name": "Run metrics, health grading and alerting",
+      "status": "partial",
+      "where": [
+        "src/utils/metrics.ts",
+        "src/utils/healthCheck.ts",
+        "src/utils/alerts.ts"
+      ],
+      "verified_by": [
+        "tests/metricsHonesty.spec.js",
+        "tests/metricsPipeline.spec.js"
+      ],
+      "limitations": [
+        "Health thresholds are cumulative counts that never decay between runs.",
+        "The alert journal has no rotation or deduplication yet."
+      ]
+    },
+    {
+      "id": "ops.archives",
+      "name": "Archive, seal, upload and restore old dataset shards",
+      "status": "partial",
+      "where": [
+        "src/utils/archive.ts",
+        "src/utils/cloudUpload.ts",
+        "src/utils/cleanup.ts"
+      ],
+      "verified_by": [
+        "tests/archiveIntegrity.spec.js"
+      ],
+      "limitations": [
+        "Sealing is advisory on Windows.",
+        "A cloud upload has never been exercised against a live bucket."
+      ]
+    },
+    {
+      "id": "ops.deployment",
+      "name": "Reproducible deployment, scheduling, health probe and rollback",
+      "status": "manual",
+      "where": [
+        "Dockerfile",
+        "deploy/deploy.sh",
+        "deploy/crawl-job.service",
+        "deploy/crawl-job.timer",
+        "src/healthcheck.ts"
+      ],
+      "verified_by": [
+        "tests/deploymentReproducibility.spec.js"
+      ],
+      "limitations": [
+        "Unit files are syntax-checked, not installed on a real host in CI.",
+        "The rollback marker only exists after a deploy that ran the new script."
+      ]
+    },
+    {
+      "id": "ops.performance",
+      "name": "Measured performance budgets",
+      "status": "partial",
+      "where": [
+        "src/utils/performanceBudget.ts",
+        "scripts/measure-performance.mjs",
+        "docs/performance-baseline.json"
+      ],
+      "verified_by": [
+        "tests/performanceBudget.spec.js"
+      ],
+      "limitations": [
+        "Timings are local wall-clock over generated input, not live-crawl throughput.",
+        "Budgets are single-sample until more measurements are recorded."
+      ]
+    },
+    {
+      "id": "ops.cost",
+      "name": "Paid API cost ceilings and admission control",
+      "status": "partial",
+      "where": [
+        "src/utils/costGuard.ts",
+        "src/utils/paidAdmission.ts"
+      ],
+      "verified_by": [
+        "tests/admission.spec.js",
+        "tests/costLedger.spec.js"
+      ],
+      "limitations": [
+        "Costs are estimated from a fixed rate table, not from provider billing."
+      ]
+    },
+    {
+      "id": "data.export",
+      "name": "Database export and schema migrations",
+      "status": "implemented",
+      "where": [
+        "src/db/migrate.ts",
+        "src/maintenance.ts",
+        "src/db/migrations.ts"
+      ],
+      "verified_by": [
+        "tests/migrations.spec.js"
+      ],
+      "limitations": [
+        "Migrations are checksum-locked; editing an applied migration is reported as drift, not applied."
+      ]
+    },
+    {
+      "id": "qa.tests",
+      "name": "Deterministic test runner with an opt-in live suite",
+      "status": "implemented",
+      "where": [
+        "tests/run.mjs"
+      ],
+      "verified_by": [
+        "tests/ciGate.spec.js"
+      ],
+      "limitations": [
+        "The live suite requires provider credentials and is never run in CI by default."
+      ]
+    },
+    {
+      "id": "review.external_agent",
+      "name": "Boundary for handing work to an external reviewing agent",
+      "status": "not_implemented",
+      "where": [
+        "docs/IMPROVEMENT_STATUS.json"
+      ],
+      "verified_by": [],
+      "limitations": [
+        "Planned for W47; no handoff package exists yet."
+      ]
+    }
+  ]
+}

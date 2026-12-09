@@ -56,6 +56,9 @@ jobs:
       - name: Deployment files agree and can be recovered
         run: npm run deploy:check
 
+      - name: Documentation agrees with the code
+        run: npm run docs:check
+
   node-floor:
     name: Node floor (22.13.0)
     runs-on: ubuntu-latest

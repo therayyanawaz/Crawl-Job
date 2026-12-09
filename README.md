@@ -13,6 +13,14 @@ This project uses a tiered strategy so collection continues even when one source
 - 📦 Persists clean records into PostgreSQL
 - 📊 Monitors itself with metrics + health reporting
 
+## 📋 What this actually does
+
+`docs/CAPABILITIES.md` is the generated list of what works, what proves it and
+where each part stops. It is rendered from `docs/CAPABILITIES.json`, and
+`npm run docs:check` fails when the page, the file paths, the test names or the
+improvement ledger stop agreeing with the repository — so a claim in these
+docs is checked, not just written.
+
 ## 🏗️ Crawl architecture
 
 ```text

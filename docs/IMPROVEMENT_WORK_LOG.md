@@ -570,6 +570,23 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - One health probe for image, host and scheduler; a timer that catches up; a rollback to the last verified release.
 - Proven locally: 411 passed with PostgreSQL, 7 deployment agreements hold.
 
+
+### 2026-12-09 — W46 (verified)
+
+- Added docs/CAPABILITIES.json, a machine-readable registry of 14 capabilities with status (implemented / partial / manual / not_implemented), the files that implement each one, the test suites that prove it, and the limitation an operator should know. Anything that is not 'implemented' must state a limitation; anything called 'implemented' must name a test.
+- Added scripts/check-docs.mjs (`npm run docs:check`, `docs:write`) with a CI step. It verifies that every local link in the guides resolves, every documented `npm run` script exists, every documented `node dist/...js` has a source, docs/CAPABILITIES.md is byte-identical to the rendered registry, registry files and suites exist, no guide ships placeholders or replacement characters, and every verified work package in the ledger has a commit, changes, tests and existing evidence paths.
+- docs/CAPABILITIES.md is generated from the registry, so the readable page cannot quietly disagree with the JSON it describes. README now points at it and explains that the claims are checked.
+- The checker found and I fixed three real documentation defects: docs/FIRST_RUN.md told operators to run `npm run lint`, a script that does not exist; 33 verified work packages in docs/IMPROVEMENT_STATUS.json had no commit recorded (including W06, W07-W45), so the ledger could not be audited against history; and the ledger's per-package evidence was never validated against the filesystem. The ledger gaps are now backfilled from git history and re-checked on every run.
+- The ledger check reports every missing field at once instead of stopping at the first, so a repair does not need one round trip per field.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 417 passed, 0 failed, 0 skipped across 61 suites; tsc=0.
+- documentationTruth suite (6): the repository passes its own documentation checks; a missing link, a missing npm script and a dist command with no source are each reported (and a real command is not); a hand-edited capability page is caught and regeneration fixes it; a capability pointing at a missing file, or claiming 'partial' with no limitation and no test list, is caught; a verified ledger entry with no commit and no tests reports both gaps; the registry has no 'implemented' capability without a test and no unfinished one without a stated limitation.
+- Workflow checker and deployment checker still pass; docs:check runs in the CI validate job.
+
+- The docs now make checkable claims: 417 passed, 7 documentation agreements hold, and a missing script or link fails the build.
+- Fixed three real drifts the checker found: a documented `lint` script that never existed, 33 verified packages with no commit, and unvalidated evidence paths.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

@@ -47,7 +47,6 @@ If validation fails, the script prints missing keys and exits with a non-zero st
 ## 5. Run checks and start
 
 ```bash
-npm run lint
 npm run typecheck
 npm test
 npm start

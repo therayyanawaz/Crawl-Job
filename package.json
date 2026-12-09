@@ -27,6 +27,8 @@
     "perf:measure": "node scripts/measure-performance.mjs",
     "perf:update": "node scripts/measure-performance.mjs --update",
     "deploy:check": "node scripts/verify-deploy.mjs",
+    "docs:check": "node scripts/check-docs.mjs",
+    "docs:write": "node scripts/check-docs.mjs --write",
     "test": "npm run build && node tests/run.mjs",
     "test:verbose": "npm run build && node tests/run.mjs --verbose",
     "test:watch": "node --watch tests/run.mjs",
