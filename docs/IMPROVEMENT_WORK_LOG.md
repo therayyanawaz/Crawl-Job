@@ -262,6 +262,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Measurable: precision@10 and MRR from stored feedback; no feedback means defaults, stated plainly.
 - Proven: 269 passed with PostgreSQL.
 
+### 2026-12-09 — W23 (verified)
+
+- One fallback policy, expressed as evidence with a stated reason.
+- A successful API run is no longer overridden by a browser launch.
+- The operator's threshold is no longer silently raised.
+- Proven: 276 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

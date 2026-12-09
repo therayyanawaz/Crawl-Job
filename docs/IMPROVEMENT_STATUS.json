@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 22,
+    "verified": 23,
     "in_progress": 3,
-    "pending": 23
+    "pending": 22
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -845,7 +845,7 @@
     {
       "task_id": "W23",
       "title": "Restore API-first execution and one fallback policy",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "RT-11",
         "RT-19",
@@ -854,12 +854,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "headlessDecision now takes evidence (collected, threshold, sourcesFailed, force) and returns a stated reason for every branch, instead of two booleans derived from a count.",
+        "API-first is restored: a clean but small collection no longer launches a browser; the fallback runs only when nothing was collected or a source failed, and HEADLESS_ALWAYS=1 is the single explicit override.",
+        "Removed the hidden Math.max(MIN_JOBS_BEFORE_HEADLESS, HEADLESS_SKIP_THRESHOLD) override, so the operator's threshold is the threshold actually used; MIN_JOBS_BEFORE_HEADLESS is now the documented default.",
+        "Removed the orchestrator's stale docstring claim that a paid proxy always activates headless — no such branch existed.",
+        "Orchestrator counts failed provider sources (rejected settlements and feed errors) and passes that evidence to the decision."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 276 passed, 0 failed, 0 skipped across 38 suites; tsc=0.",
+        "fallbackPolicy suite (7): small clean collection skips browser; empty collection launches; failed source below threshold launches with partialCollection and names the failure count; threshold reached wins; force is the only override; legacy numeric call unchanged; orchestrator has no Math.max override and wires HEADLESS_ALWAYS."
+      ],
+      "evidence_paths": [
+        "src/utils/headlessDecision.ts",
+        "src/orchestrator.ts",
+        "tests/fallbackPolicy.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Whether a small collection is 'complete' still depends on sources reporting failure honestly; a source that silently returns an empty list looks successful by design."
+      ],
+      "next_action": "W24."
     },
     {
       "task_id": "W24",
@@ -1391,7 +1406,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:06:36.035Z",
+  "last_updated": "2026-12-09T10:09:51.760Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

@@ -9,9 +9,10 @@
  *   TIER 2 (SECONDARY)  → JSearch API (REST API)
  *   TIER 3 (TERTIARY)   → Indeed RSS, Internshala HTTP, Naukri HTTP
  *   TIER 4 (QUATERNARY) → Indeed + LinkedIn headless (Playwright)
- *                         Only activated when:
- *                           a) Tiers 1-3 yield fewer than MIN_JOBS_BEFORE_HEADLESS
- *                           b) OR the proxy is a paid/residential proxy (always safe)
+ *                         Only activated when the API tiers could not deliver:
+ *                           a) nothing was collected, or
+ *                           b) a source failed, so coverage is known to be partial.
+ *                         A successful but small collection is API-first: no browser.
  *
  * PROXY-AWARE STRATEGY
  * ─────────────────────
@@ -62,7 +63,12 @@ import type { RawJobListing, SearchQuery, SourceResult, SourceTier } from './sou
 
 /** Minimum combined job count before we skip headless (Tier 2). */
 const MIN_JOBS_BEFORE_HEADLESS = Number(process.env.MIN_JOBS_BEFORE_HEADLESS ?? 15);
-const HEADLESS_SKIP_THRESHOLD = resolveHeadlessSkipThreshold(process.env.HEADLESS_SKIP_THRESHOLD, 25);
+// W23: one knob, one default. The old code took Math.max() of this and the
+// caller's threshold, which silently overrode a lower operator setting.
+const HEADLESS_SKIP_THRESHOLD = resolveHeadlessSkipThreshold(
+    process.env.HEADLESS_SKIP_THRESHOLD,
+    Number.isFinite(MIN_JOBS_BEFORE_HEADLESS) ? MIN_JOBS_BEFORE_HEADLESS : 15
+);
 
 // ─── Zod Schema (aligned with STRATEGY.md § 7) ───────────────────────────────
 
@@ -286,6 +292,7 @@ export async function runOrchestrator(
     log.info(`${'═'.repeat(60)}`);
 
     let providerJobs: ProviderJob[] = [];
+    let providerFailures = 0;
     try {
         // Load portal config to discover which companies to scan
         const portalConfig = loadPortalConfig();
@@ -324,6 +331,8 @@ export async function runOrchestrator(
             for (const result of results) {
                 if (result.status === 'fulfilled') {
                     providerJobs.push(...result.value);
+                } else {
+                    providerFailures++;
                 }
             }
         } else {
@@ -340,6 +349,7 @@ export async function runOrchestrator(
                         );
                         providerJobs.push(...jobs);
                     } catch (err: any) {
+                        providerFailures++;
                         log.warning(`[Providers] Feed provider "${feedProv.id}" failed: ${err.message}`);
                     }
                 }
@@ -407,8 +417,13 @@ export async function runOrchestrator(
 
     // ── TIER 5 DECISION: Do we need headless? ─────────────────────────────────
     const combinedBeforeHeadless = totalStored;
-    const effectiveSkipThreshold = Math.max(MIN_JOBS_BEFORE_HEADLESS, HEADLESS_SKIP_THRESHOLD);
-    const launchDecision = decideHeadlessLaunch(combinedBeforeHeadless, effectiveSkipThreshold);
+    const effectiveSkipThreshold = HEADLESS_SKIP_THRESHOLD;
+    const launchDecision = decideHeadlessLaunch({
+        collected: combinedBeforeHeadless,
+        threshold: effectiveSkipThreshold,
+        sourcesFailed: providerFailures,
+        force: process.env.HEADLESS_ALWAYS === '1',
+    });
     const headlessNeeded = launchDecision.shouldLaunch;
     if (launchDecision.partialCollection) {
         log.warning(
@@ -420,7 +435,6 @@ export async function runOrchestrator(
     log.info(`\n${'─'.repeat(60)}`);
     log.info(`  HEADLESS DECISION`);
     log.info(`  Jobs stored so far : ${combinedBeforeHeadless}`);
-    log.info(`  Minimum threshold  : ${MIN_JOBS_BEFORE_HEADLESS}`);
     log.info(`  Skip threshold     : ${effectiveSkipThreshold}`);
     log.info(`  Paid proxy         : ${hasPaidProxy ? 'YES' : 'NO'}`);
     log.info(`  Decision reason    : ${launchDecision.reason}`);
