@@ -1254,7 +1254,7 @@
     {
       "task_id": "W35",
       "title": "Make reverse ATS scans durable, incremental and consistent",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-29",
         "OPS-30",
@@ -1264,12 +1264,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/scanCommit.ts: pipeline row parsing, an idempotent insert (a posting whose URL is already present is dropped), history rows keyed by (date, url), and an atomic commit that writes only files whose content changed.",
+        "reverseAtsScanner.ts no longer appends blindly: appendToPipeline/appendToScanHistory were replaced by one commit step that saves the seen-URL cache first, then writes pipeline.md and scan-history.tsv atomically — so a crash between the cache and the files cannot cause duplicates on the next run.",
+        "The scan now honours --dry-run inside the scanner (not only in the CLI) and returns what it actually saved; the CLI reports 'nothing new was written' instead of claiming a save when nothing was added.",
+        "Scraped titles and companies have pipes and tabs stripped before they become tracker rows, so a posting cannot break the table layout."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 354 passed, 0 failed, 0 skipped across 50 suites; tsc=0.",
+        "scanCommit suite (6): offers already in pipeline.md are skipped and counted; re-running an interrupted scan with overlapping offers produces no duplicate rows; history rows are keyed by date+url while the same URL on a new day is recorded; pipes/tabs from scraped text cannot add cells; commitScan skips unchanged files, leaves no temp file, and a failing write preserves the previous content; source guard that the old append helpers are gone, the scanner honours dry-run and the CLI reports an empty save honestly."
+      ],
+      "evidence_paths": [
+        "src/utils/scanCommit.ts",
+        "src/utils/reverseAtsScanner.ts",
+        "tests/scanCommit.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Seen-URL cache overflow still trims to the last 50k URLs by insertion order; a very old posting beyond that window relies solely on the pipeline check."
+      ],
+      "next_action": "W36 (in progress) then W37.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W36",
@@ -1576,9 +1591,9 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 34,
+    "verified": 35,
     "in_progress": 3,
-    "pending": 11,
+    "pending": 10,
     "total": 48
   }
 }

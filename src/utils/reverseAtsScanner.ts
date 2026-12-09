@@ -23,6 +23,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { appendHistoryRows, commitScan, insertPipelineLines, newOffersForPipeline, pipelineLine } from './scanCommit.js';
 import { resolve, join, dirname } from 'node:path';
 import { fetchJson, makeHttpCtx } from '../providers/_http.js';
 import type { Provider, ProviderEntry, Job } from '../providers/_types.js';
@@ -78,6 +79,8 @@ export interface ScanAtsResult {
     rejectionReasons: string[];
     /** Where the candidate policy came from, and what it warned about. */
     candidatePolicy: { source: 'profile' | 'none'; warnings: string[] };
+    /** What the commit actually wrote (null for a dry run). */
+    saved: { added: number; duplicates: number } | null;
 }
 
 export interface JobOffer extends Job {
@@ -297,50 +300,36 @@ async function parallelEach<T>(
 
 // ─── Pipeline append ─────────────────────────────────────────────────────────
 
-function appendToPipeline(offers: JobOffer[]): void {
-    const lines: string[] = offers.map(o => {
-        const company = o.company || 'Unknown Company';
-        const role = o.title;
-        const url = o.url;
-        return `- [ ] ${url} | ${company} | ${role}`;
-    });
+/**
+ * W35: one idempotent commit for a scan. Offers already present in
+ * pipeline.md are dropped, history rows are keyed by (date, url), and the
+ * seen-URL cache is saved before the files are written — so a re-run after an
+ * interruption cannot duplicate what this run already recorded.
+ */
+function commitScanResults(
+    offers: JobOffer[],
+    date: string,
+    seenCache: { save: () => void },
+): { added: number; duplicates: number } {
+    const existingPipeline = existsSync(PIPELINE_PATH) ? readFileSync(PIPELINE_PATH, 'utf-8') : '';
+    // The run's own additions are already in its `seen` set, so the set is
+    // intentionally empty here; the cache is consulted for URLs recorded by
+    // earlier runs, which the pipeline check covers as well.
+    const { fresh, duplicates } = newOffersForPipeline(offers, existingPipeline, new Set<string>());
+    if (fresh.length === 0) return { added: 0, duplicates };
 
-    let content = '';
-    if (existsSync(PIPELINE_PATH)) {
-        content = readFileSync(PIPELINE_PATH, 'utf-8');
-    } else {
-        mkdirSync(dirname(PIPELINE_PATH), { recursive: true });
-        content = '# Pipeline\n\n## Pendientes\n';
-    }
+    const pipelineContent = insertPipelineLines(existingPipeline, fresh.map(pipelineLine));
+    const existingHistory = existsSync(SCAN_HISTORY_PATH) ? readFileSync(SCAN_HISTORY_PATH, 'utf-8') : '';
+    const historyContent = appendHistoryRows(existingHistory, fresh, date);
 
-    // Find the Pendientes section and append
-    const pendMatch = content.match(/^## Pendientes\s*$/m);
-    if (pendMatch) {
-        const insertAt = pendMatch.index! + pendMatch[0].length;
-        content = content.slice(0, insertAt) + '\n' + lines.join('\n') + content.slice(insertAt);
-    } else {
-        content += '\n## Pendientes\n' + lines.join('\n') + '\n';
-    }
-
-    writeFileSync(PIPELINE_PATH, content, 'utf-8');
-}
-
-function appendToScanHistory(offers: JobOffer[], date: string): void {
-    const dir = dirname(SCAN_HISTORY_PATH);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-
-    const header = 'date\tsource\tcompany\ttitle\turl\tlocation';
-    const rows = offers.map(o =>
-        [date, o.source, o.company || '', o.title, o.url, o.location || ''].join('\t'),
-    );
-
-    const existing = existsSync(SCAN_HISTORY_PATH) ? readFileSync(SCAN_HISTORY_PATH, 'utf-8') : '';
-    const hasHeader = existing.startsWith(header);
-    writeFileSync(
-        SCAN_HISTORY_PATH,
-        existing + (hasHeader ? '' : header + '\n') + rows.join('\n') + '\n',
-        'utf-8',
-    );
+    // The cache goes first: if the process dies while writing the trackers, the
+    // next run will still see these URLs and skip them.
+    seenCache.save();
+    commitScan([
+        { file: PIPELINE_PATH, content: pipelineContent },
+        { file: SCAN_HISTORY_PATH, content: historyContent },
+    ]);
+    return { added: fresh.length, duplicates };
 }
 
 // ─── Main scan ────────────────────────────────────────────────────────────────
@@ -388,7 +377,8 @@ export async function reverseAtsScan(opts: ScanAtsOptions = {}): Promise<ScanAts
         for (const warning of policy.warnings) console.warn(`ℹ  ${warning}`);
     }
 
-    const { seen, append: markSeen } = loadSeenUrls();
+    const seenCache = loadSeenUrls();
+    const { seen, append: markSeen } = seenCache;
     const ctx = makeHttpCtx();
     const offers: JobOffer[] = [];
     const roleCounts: Record<RoleRelevance, number> = { priority: 0, not_priority: 0, unknown: 0 };
@@ -461,7 +451,17 @@ export async function reverseAtsScan(opts: ScanAtsOptions = {}): Promise<ScanAts
         console.log(`\n  done (${errors} unreachable boards skipped)`);
     }
 
+    // W35: the artifacts are committed as one idempotent step, and the outcome
+    // travels with the result so the CLI never claims a save that did not happen.
+    let saved: { added: number; duplicates: number } | null = null;
+    if (!opts.dryRun) {
+        // Every matching URL this run added is marked seen; save them first so a
+        // crash during the tracker writes cannot cause a duplicate next time.
+        saved = commitScanResults(offers, date, seenCache);
+    }
+
     return {
+        saved,
         date,
         totalCompanies,
         totalErrors,
@@ -558,9 +558,12 @@ export async function scanAts(args: string[] = []): Promise<void> {
         return;
     }
 
-    // Save results
-    appendToPipeline(result.offers);
-    appendToScanHistory(result.offers, result.date);
-    console.log(`\nResults saved to ${PIPELINE_PATH} and ${SCAN_HISTORY_PATH}`);
+    const saved = result.saved;
+    if (!saved || saved.added === 0) {
+        console.log('\nEverything found is already recorded — nothing new was written.');
+        return;
+    }
+    console.log(`\nSaved ${saved.added} new offer(s) to ${PIPELINE_PATH} and ${SCAN_HISTORY_PATH}` +
+        (saved.duplicates > 0 ? ` (${saved.duplicates} already recorded, not duplicated)` : ''));
     console.log(`\n→ Run tracker evaluate to evaluate new offers.`);
 }

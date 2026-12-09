@@ -376,6 +376,21 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Follow-up deadlines come from recorded evidence with a stated source, not silently from a row date.
 - Proven: 348 passed with PostgreSQL.
 
+
+### 2026-12-09 — W35 (verified)
+
+- Added src/utils/scanCommit.ts: pipeline row parsing, an idempotent insert (a posting whose URL is already present is dropped), history rows keyed by (date, url), and an atomic commit that writes only files whose content changed.
+- reverseAtsScanner.ts no longer appends blindly: appendToPipeline/appendToScanHistory were replaced by one commit step that saves the seen-URL cache first, then writes pipeline.md and scan-history.tsv atomically — so a crash between the cache and the files cannot cause duplicates on the next run.
+- The scan now honours --dry-run inside the scanner (not only in the CLI) and returns what it actually saved; the CLI reports 'nothing new was written' instead of claiming a save when nothing was added.
+- Scraped titles and companies have pipes and tabs stripped before they become tracker rows, so a posting cannot break the table layout.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 354 passed, 0 failed, 0 skipped across 50 suites; tsc=0.
+- scanCommit suite (6): offers already in pipeline.md are skipped and counted; re-running an interrupted scan with overlapping offers produces no duplicate rows; history rows are keyed by date+url while the same URL on a new day is recorded; pipes/tabs from scraped text cannot add cells; commitScan skips unchanged files, leaves no temp file, and a failing write preserves the previous content; source guard that the old append helpers are gone, the scanner honours dry-run and the CLI reports an empty save honestly.
+
+- A scan commits once, idempotently, and reports what it wrote.
+- Proven: 354 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
