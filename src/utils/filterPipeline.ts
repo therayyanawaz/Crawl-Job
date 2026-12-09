@@ -15,6 +15,7 @@
 
 import type { Job } from '../providers/_types.js';
 import { parseCompensation, checkCompensationBounds } from './compensation.js';
+import { matchesKeyword, matchesAnyKeyword, readLocationRestriction, parseRemoteMode } from './matching.js';
 import type { PortalConfig, TitleFilter, LocationFilter, SalaryFilter, ContentFilter } from './portalConfig.js';
 
 // ─── Result ───────────────────────────────────────────────────────────────────
@@ -39,28 +40,19 @@ export function applyTitleFilter(job: Job, filter: TitleFilter): FilterResult {
 
     const title = (job.title ?? '').toLowerCase();
 
-    // Check negative keywords first (fast rejection)
-    if (filter.negative && filter.negative.length > 0) {
-        for (const neg of filter.negative) {
-            if (neg && title.includes(neg.toLowerCase())) {
-                return {
-                    passed: false,
-                    reason: `Title contains negative keyword: "${neg}"`,
-                };
-            }
-        }
+    // Check negative keywords first (fast rejection). Matching is token-aware,
+    // so "internal" does not match the keyword "intern".
+    const negativeHit = matchesAnyKeyword(title, filter.negative);
+    if (negativeHit) {
+        return {
+            passed: false,
+            reason: `Title contains negative keyword: "${negativeHit}"`,
+        };
     }
 
     // Check positive keywords
     if (filter.positive && filter.positive.length > 0) {
-        let hasPositive = false;
-        for (const pos of filter.positive) {
-            if (pos && title.includes(pos.toLowerCase())) {
-                hasPositive = true;
-                break;
-            }
-        }
-        if (!hasPositive) {
+        if (!matchesAnyKeyword(title, filter.positive)) {
             return {
                 passed: false,
                 reason: `Title lacks positive keywords from: [${filter.positive.join(', ')}]`,
@@ -83,43 +75,40 @@ export function applyTitleFilter(job: Job, filter: TitleFilter): FilterResult {
 export function applyLocationFilter(job: Job, filter: LocationFilter): FilterResult {
     if (!filter) return { passed: true };
 
-    const location = (job.location ?? '').toLowerCase();
-    if (!location) return { passed: true }; // No location info — let it through
+    const location = job.location ?? '';
+    if (!location.trim()) return { passed: true, reason: 'location unknown — not rejected' };
 
-    // Always-allow takes priority
-    if (filter.always_allow && filter.always_allow.length > 0) {
-        for (const allow of filter.always_allow) {
-            if (allow && location.includes(allow.toLowerCase())) {
-                return { passed: true };
-            }
-        }
+    // A blocked country wins over "Remote": "Remote - United States only" is a
+    // United States role, so an Indian candidate is not eligible for it. The
+    // previous order let always_allow: [Remote] bypass every block rule.
+    const blocked = matchesAnyKeyword(location, filter.block);
+    if (blocked) {
+        return {
+            passed: false,
+            reason: `Location matches block rule: "${blocked}"`,
+        };
     }
 
-    // Block list
-    if (filter.block && filter.block.length > 0) {
-        for (const block of filter.block) {
-            if (block && location.includes(block.toLowerCase())) {
-                return {
-                    passed: false,
-                    reason: `Location matches block rule: "${block}"`,
-                };
-            }
+    const restrictedTo = readLocationRestriction(location, filter.allow ?? []);
+    if (restrictedTo) {
+        return {
+            passed: false,
+            reason: `Location restricts eligibility to "${restrictedTo}"`,
+        };
+    }
+
+    if (filter.always_allow && filter.always_allow.length > 0) {
+        if (matchesAnyKeyword(location, filter.always_allow)) {
+            return { passed: true };
         }
     }
 
     // Allow list (if configured, must match)
     if (filter.allow && filter.allow.length > 0) {
-        let hasMatch = false;
-        for (const allow of filter.allow) {
-            if (allow && location.includes(allow.toLowerCase())) {
-                hasMatch = true;
-                break;
-            }
-        }
-        if (!hasMatch) {
+        if (!matchesAnyKeyword(location, filter.allow)) {
             return {
                 passed: false,
-                reason: `Location "${job.location}" not in allow list`,
+                reason: `Location "${location}" not in allow list`,
             };
         }
     }
@@ -166,31 +155,19 @@ export function applySalaryFilter(job: Job, filter: SalaryFilter): FilterResult 
 export function applyContentFilter(job: Job, filter: ContentFilter): FilterResult {
     if (!filter) return { passed: true };
 
-    const description = (job.description ?? '').toLowerCase();
-    if (!description) return { passed: true };
+    const description = job.description ?? '';
+    if (!description.trim()) return { passed: true, reason: 'description unknown — not rejected' };
 
-    // Check negative keywords
-    if (filter.negative && filter.negative.length > 0) {
-        for (const neg of filter.negative) {
-            if (neg && description.includes(neg.toLowerCase())) {
-                return {
-                    passed: false,
-                    reason: `Description contains negative keyword: "${neg}"`,
-                };
-            }
-        }
+    const negativeHit = matchesAnyKeyword(description, filter.negative);
+    if (negativeHit) {
+        return {
+            passed: false,
+            reason: `Description contains negative keyword: "${negativeHit}"`,
+        };
     }
 
-    // Check positive keywords
     if (filter.positive && filter.positive.length > 0) {
-        let hasPositive = false;
-        for (const pos of filter.positive) {
-            if (pos && description.includes(pos.toLowerCase())) {
-                hasPositive = true;
-                break;
-            }
-        }
-        if (!hasPositive) {
+        if (!matchesAnyKeyword(description, filter.positive)) {
             return {
                 passed: false,
                 reason: `Description lacks positive keywords`,
@@ -209,32 +186,39 @@ export function applyContentFilter(job: Job, filter: ContentFilter): FilterResul
  */
 export function runFilterPipeline(job: Job, config: PortalConfig): FilterResult {
     const filters = config.filters;
+    // A passing verdict keeps the reasons gathered on the way, so "passed because
+    // the location is unknown" stays distinguishable from "passed on evidence".
+    const notes: string[] = [];
 
     // 1. Title filter (always applied if configured)
     if (filters.title_filter) {
         const result = applyTitleFilter(job, filters.title_filter);
         if (!result.passed) return result;
+        if (result.reason) notes.push(result.reason);
     }
 
     // 2. Location filter
     if (filters.location_filter) {
         const result = applyLocationFilter(job, filters.location_filter);
         if (!result.passed) return result;
+        if (result.reason) notes.push(result.reason);
     }
 
     // 3. Salary filter
     if (filters.salary_filter) {
         const result = applySalaryFilter(job, filters.salary_filter);
         if (!result.passed) return result;
+        if (result.reason) notes.push(result.reason);
     }
 
     // 4. Content filter
     if (filters.content_filter) {
         const result = applyContentFilter(job, filters.content_filter);
         if (!result.passed) return result;
+        if (result.reason) notes.push(result.reason);
     }
 
-    return { passed: true };
+    return notes.length > 0 ? { passed: true, reason: notes.join('; ') } : { passed: true };
 }
 
 /**

@@ -12,6 +12,37 @@ import type { RawJobListing, SearchQuery, SourceResult } from './types.js';
 const SOURCE_NAME = 'serper_api';
 const MAX_RESULTS_FALLBACK = 50;
 
+/**
+ * A SERP hit is a lead, not a vacancy. Hubs, blogs, company pages and search
+ * pages carry no posting of their own, so they are not kept as candidates.
+ */
+export function isGenericSerpUrl(rawUrl: string): boolean {
+    let url: URL;
+    try {
+        url = new URL(rawUrl);
+    } catch {
+        return true;
+    }
+
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname.toLowerCase();
+
+    if (/^(?:www\.)?(?:medium\.com|dev\.to|hashnode\.dev|reddit\.com|quora\.com|youtube\.com)$/.test(host)) {
+        return true;
+    }
+
+    if (host.includes('linkedin.com') && /^\/(company|schools|posts)\b/.test(path)) return true;
+    if (host.includes('glassdoor.') && /\/(overview|reviews|salaries)\b/.test(path)) return true;
+    if (host.includes('indeed.') && /\/q-/.test(path)) return true;
+    if (host.includes('naukri.com') && /^\/[a-z-]*-jobs\/?$/.test(path)) return true;
+
+    // A bare careers home page is a hub: nothing to ingest from it.
+    if (/^\/(careers?|jobs?|vacancies|openings)\/?$/.test(path)) return true;
+    if (path === '' || path === '/') return true;
+
+    return false;
+}
+
 export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult> {
     const start = Date.now();
     const allJobs: RawJobListing[] = [];
@@ -58,46 +89,73 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
 
         const data = await response.json();
 
+        let candidatesSkipped = 0;
+
         // 1. If Serper returns the dedicated Google Jobs widget parsed output
         if (data.jobs && Array.isArray(data.jobs)) {
             for (const j of data.jobs) {
+                const link = typeof j.link === 'string' ? j.link.trim() : '';
+                if (!j.title || !link) continue;
+                if (isGenericSerpUrl(link)) {
+                    candidatesSkipped += 1;
+                    continue;
+                }
+
+                // The widget's snippet is not a vacancy description and the
+                // company is unknown unless the widget names it. Both stay
+                // unknown so the record can only be stored after hydration.
                 allJobs.push({
-                    title: j.title || '',
-                    company: j.company || 'Unknown',
-                    location: j.location || undefined,
-                    description: j.snippet || `${j.title} at ${j.company}`,
-                    url: j.link || '', // sometimes Serper jobs don't give direct links, only share links or null
+                    title: j.title,
+                    company: typeof j.company === 'string' ? j.company : '',
+                    location: typeof j.location === 'string' ? j.location : undefined,
+                    description: '',
+                    url: link,
                     source: SOURCE_NAME,
                     sourceTier: 'api',
                 });
             }
         }
 
-        // 2. Fallback to parsing standard Organic links
+        // 2. Organic links are discovery candidates only: a search hit is not a
+        // hydrated vacancy, so it never counts as a ready job.
         if (allJobs.length === 0 && data.organic && Array.isArray(data.organic)) {
             for (const org of data.organic) {
-                if (org.title && org.link) {
-                    allJobs.push({
-                        title: org.title,
-                        company: 'Various / See Link',
-                        location: location,
-                        description: org.snippet || org.title,
-                        url: org.link,
-                        source: SOURCE_NAME,
-                        sourceTier: 'api',
-                    });
+                const link = typeof org.link === 'string' ? org.link.trim() : '';
+                if (!org.title || !link) continue;
+                if (isGenericSerpUrl(link)) {
+                    candidatesSkipped += 1;
+                    continue;
                 }
+
+                allJobs.push({
+                    title: org.title,
+                    company: '',
+                    location: undefined,
+                    description: '',
+                    url: link,
+                    source: SOURCE_NAME,
+                    sourceTier: 'api',
+                });
             }
         }
 
         const jobs = allJobs.slice(0, maxResults);
-        log.info(`[SerperAPI] ✓ Complete: ${jobs.length} results collected`);
+        const complete = jobs.filter((job) => job.description.trim().length > 0);
+        log.info(
+            `[SerperAPI] ${jobs.length} candidate(s), ${complete.length} hydrated, ` +
+            `${candidatesSkipped} generic page(s) skipped`
+        );
+
         return {
             source: SOURCE_NAME,
             tier: 'TIER_1',
             jobs,
             durationMs: Date.now() - start,
-            status: jobs.length > 0 ? 'completed' : 'completed_empty',
+            status: jobs.length === 0 ? 'completed_empty' : 'partial',
+            error:
+                jobs.length > 0 && complete.length === 0
+                    ? 'serp candidates need job-detail hydration before they can be stored'
+                    : undefined,
         };
 
     } catch (err: any) {
