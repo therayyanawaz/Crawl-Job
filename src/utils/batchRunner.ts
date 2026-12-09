@@ -2,32 +2,38 @@
 /**
  * src/utils/batchRunner.ts
  *
- * Batch processing system for bulk job evaluation.
- * Ported from career-ops/batch/batch-runner.sh.
+ * Resumable batch processing for bulk job evaluation.
  *
- * Usage:
  *   npx tsx src/utils/batchRunner.ts --input batch/input.tsv
- *   npx tsx src/utils/batchRunner.ts --parallel 3
+ *   npx tsx src/utils/batchRunner.ts --parallel 3 --retry-failed
  *   npx tsx src/utils/batchRunner.ts --dry-run
  *   npx tsx src/utils/batchRunner.ts --status
  *   npx tsx src/utils/batchRunner.ts --watch
+ *
+ * State lives in batch/state.tsv and is written after every entry, so the same
+ * command can be re-run after a crash, a rate limit or a reboot and it resumes.
  */
 
 import '../config/env.js'; // validate configuration before any command logic
-import { readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { log } from 'crawlee';
 import { isDirectExecution } from './entrypoint.js';
+import { evaluateJobDescription } from '../services/jdEvaluator.js';
+import {
+    loadState,
+    mergeIntoState,
+    newState,
+    parseBatchInput,
+    planBatch,
+    runBatchPlan,
+    saveState,
+    serializeState,
+    type BatchEntry,
+    type BatchState as BatchStateFile,
+} from './batchJob.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface BatchEntry {
-    id: string;
-    url: string;
-    title: string;
-    company: string;
-    status: 'pending' | 'processing' | 'completed' | 'failed' | 'rate_limited';
-}
 
 interface BatchConfig {
     inputFile: string;
@@ -39,6 +45,7 @@ interface BatchConfig {
     watch: boolean;
     minScore: number;
     maxRetries: number;
+    retryFailed: boolean;
 }
 
 // ─── Default Config ───────────────────────────────────────────────────────────
@@ -54,172 +61,115 @@ const DEFAULT_CONFIG: BatchConfig = {
     watch: false,
     minScore: 3.0,
     maxRetries: 3,
+    retryFailed: false,
 };
 
-// ─── State Management ─────────────────────────────────────────────────────────
+// ─── State view ─────────────────────────────────────────────────────────────
 
-class BatchState {
-    private entries: Map<string, BatchEntry> = new Map();
-    private stateFile: string;
+/** Read-only view over the durable state file (W32: one parser, no duplicates). */
+class BatchStateView {
+    constructor(private stateFile: string) {}
 
-    constructor(stateFile: string) {
-        this.stateFile = stateFile;
-    }
-
-    load(): void {
-        if (!existsSync(this.stateFile)) return;
-        const lines = readFileSync(this.stateFile, 'utf-8').trim().split('\n');
-        for (const line of lines) {
-            const [id, url, title, company, status] = line.split('\t');
-            if (id && url) {
-                this.entries.set(id, {
-                    id,
-                    url,
-                    title: title ?? '',
-                    company: company ?? '',
-                    status: (status as BatchEntry['status']) ?? 'pending',
-                });
-            }
-        }
-    }
-
-    save(): void {
-        const dir = dirname(this.stateFile);
-        if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-
-        const lines: string[] = [];
-        for (const entry of this.entries.values()) {
-            lines.push(`${entry.id}\t${entry.url}\t${entry.title}\t${entry.company}\t${entry.status}`);
-        }
-        writeFileSync(this.stateFile, lines.join('\n') + '\n');
-    }
-
-    getPending(): BatchEntry[] {
-        return [...this.entries.values()].filter(e => e.status === 'pending');
-    }
-
-    getFailed(): BatchEntry[] {
-        return [...this.entries.values()].filter(e => e.status === 'failed');
-    }
-
-    getCompleted(): BatchEntry[] {
-        return [...this.entries.values()].filter(e => e.status === 'completed');
-    }
-
-    getProcessing(): BatchEntry[] {
-        return [...this.entries.values()].filter(e => e.status === 'processing');
-    }
-
-    /** Returns all entries. */
-    getAllEntries(): Map<string, BatchEntry> {
-        return this.entries;
-    }
-
-
-    markProcessing(id: string): void {
-        const entry = this.entries.get(id);
-        if (entry) entry.status = 'processing';
-    }
-
-    markCompleted(id: string): void {
-        const entry = this.entries.get(id);
-        if (entry) entry.status = 'completed';
-    }
-
-    markFailed(id: string): void {
-        const entry = this.entries.get(id);
-        if (entry) entry.status = 'failed';
-    }
-
-    markRateLimited(id: string): void {
-        const entry = this.entries.get(id);
-        if (entry) entry.status = 'rate_limited';
+    load(): BatchStateFile {
+        return loadState(this.stateFile) ?? newState([]);
     }
 
     summary(): { total: number; pending: number; processing: number; completed: number; failed: number; rateLimited: number } {
-        const all = [...this.entries.values()];
+        const entries = this.load().entries;
+        const count = (status: string) => entries.filter((e) => e.status === status).length;
         return {
-            total: all.length,
-            pending: all.filter(e => e.status === 'pending').length,
-            processing: all.filter(e => e.status === 'processing').length,
-            completed: all.filter(e => e.status === 'completed').length,
-            failed: all.filter(e => e.status === 'failed').length,
-            rateLimited: all.filter(e => e.status === 'rate_limited').length,
+            total: entries.length,
+            pending: count('pending'),
+            processing: count('processing'),
+            completed: count('completed'),
+            failed: count('failed'),
+            rateLimited: 0,
         };
     }
 }
 
-// ─── Entry Processing ─────────────────────────────────────────────────────────
+// ─── Entry processing ───────────────────────────────────────────────────────
 
 /**
- * The stage pipeline this command promises (fetch/hydrate → evaluate → report →
- * CV/artifact → tracker transition) is **not implemented**.
- *
- * Returning `true` from a placeholder used to mark every entry `completed` and
- * report a successful batch without producing a single artifact. The runner now
- * refuses to run instead of fabricating completion; `--dry-run` still prints an
- * operation plan so operators can see what would be processed.
+ * W32: the run is a real stage pipeline (fetch → evaluate → record), backed by
+ * the resumable engine in batchJob.ts. There is deliberately no placeholder
+ * success path: an entry is completed only when the evaluator returned a report.
  */
-class BatchNotImplementedError extends Error {
-    constructor() {
-        super(
-            'Batch processing is not implemented: no fetch, evaluation, report, CV or tracker ' +
-            'stages exist yet. Nothing was marked completed. Use --dry-run to preview the input, ' +
-            'or run the evaluation pipeline directly (npm run tracker evaluate).'
-        );
-        this.name = 'BatchNotImplementedError';
-    }
+async function fetchDescription(entry: BatchEntry): Promise<string> {
+    const response = await fetch(entry.url, {
+        headers: { 'user-agent': 'Mozilla/5.0 (compatible; crawl-job batch)' },
+        signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new Error(`fetch failed: HTTP ${response.status}`);
+    const html = await response.text();
+    return html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<[^>]+>/g, '\n')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
 }
 
-// ─── Batch Runner ─────────────────────────────────────────────────────────────
+async function evaluateEntry(entry: BatchEntry, description: string): Promise<{ score: number; reportFile: string | null }> {
+    const result = await evaluateJobDescription(description, { saveReport: true });
+    return { score: result.summary.score, reportFile: result.reportFile };
+}
+
+// ─── Batch runner ────────────────────────────────────────────────────────────
 
 async function runBatch(config: BatchConfig): Promise<void> {
-    const state = new BatchState(config.stateFile);
-    state.load();
-
-    // Load input file if state is empty (never persisted for a dry run).
-    if (state.summary().total === 0) {
-        const inputContent = readFileSync(config.inputFile, 'utf-8');
-        const lines = inputContent.trim().split('\n').slice(1); // Skip header
-        for (const line of lines) {
-            const [url, title, company] = line.split('\t');
-            if (url) {
-                const id = url.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 64);
-                state.getAllEntries().set(id, {
-                    id,
-                    url,
-                    title: title ?? '',
-                    company: company ?? '',
-                    status: 'pending',
-                });
-            }
-        }
-        // Deliberately not persisted here: a refused (non-dry-run) batch must not
-        // leave a state file implying work was accepted. `--dry-run` is pure.
+    // Resolve against the input file, not the CWD: a relative --input from another
+    // directory used to scatter state files into an unrelated batch/ folder.
+    const stateFile = config.outputDir && config.outputDir !== resolve(process.cwd(), 'batch')
+        ? resolve(config.outputDir, 'state.tsv')
+        : resolve(dirname(config.inputFile), 'state.tsv');
+    const existing = loadState(stateFile);
+    const incoming = parseBatchInput(readFileSync(config.inputFile, 'utf-8'));
+    const state = existing ? mergeIntoState(existing, incoming) : newState(incoming);
+    if (state.entries.length === 0) {
+        log.error('[Batch] Input contains no usable job URLs (expected: url<TAB>title<TAB>company).');
+        process.exit(1);
     }
 
-    const pending = state.getPending();
-    if (pending.length === 0) {
-        log.info('[Batch] All entries processed. Final summary:');
-        printSummary(state);
-        return;
-    }
+    const plan = planBatch(state, { maxRetries: config.maxRetries, retryFailed: config.retryFailed });
+    log.info(`[Batch] ${state.entries.length} entries: ${plan.todo.length} to process, ${plan.skipped.length} already done`);
 
-    // Dry-run is a pure operation plan: no state rewrite, no external calls.
     if (config.dryRun) {
-        log.info(`[Batch] DRY-RUN: ${pending.length} pending entr(y/ies) would be processed`);
-        for (const entry of pending) {
+        for (const entry of plan.todo) {
             log.info(`[Batch] DRY-RUN: ${entry.title || '(no title)'} @ ${entry.company || '(no company)'} — ${entry.url}`);
         }
         log.info('[Batch] DRY-RUN complete. No files, state or tracker records were changed.');
         return;
     }
 
-    throw new BatchNotImplementedError();
+    // Persist immediately: an accepted batch must survive a crash before entry 1.
+    saveState(stateFile, state);
+
+    const result = await runBatchPlan(state, plan, {
+        fetchDescription,
+        evaluate: evaluateEntry,
+        persist: (current) => saveState(stateFile, current),
+        onEvent: (message) => log.info(`[Batch] ${message}`),
+        concurrency: config.parallel,
+    });
+
+    printSummary(new BatchStateView(stateFile));
+    log.info(`[Batch] Completed ${result.completed} | failed ${result.failed} | remaining ${result.remaining}`);
+    if (result.stoppedEarly) {
+        log.error(`[Batch] ✗ Stopped: ${result.stoppedEarly}. Re-run the same command to resume.`);
+        process.exit(3);
+    }
+    if (result.failed > 0 || result.remaining > 0) {
+        log.error('[Batch] ✗ Some entries did not complete. Re-run with --retry-failed to resume.');
+        process.exit(1);
+    }
 }
 
-function printSummary(state: BatchState): { total: number; pending: number; completed: number; failed: number; rateLimited: number; time: number } {
-    const s = state.summary();
+function printSummary(view: BatchStateView): { total: number; pending: number; completed: number; failed: number; rateLimited: number; time: number } {
+    const s = view.summary();
     const time = Math.round(Date.now() / 1000);
 
     log.info(`  Total: ${s.total} | Pending: ${s.pending} | Processing: ${s.processing} | Completed: ${s.completed} | Failed: ${s.failed} | Rate-limited: ${s.rateLimited}`);
@@ -269,6 +219,9 @@ function parseArgs(): BatchConfig {
             case '--retries':
                 config.maxRetries = parseInt(args[++i], 10) || 3;
                 break;
+            case '--retry-failed':
+                config.retryFailed = true;
+                break;
             case '--help':
             case '-h':
                 printHelp();
@@ -298,6 +251,7 @@ Options:
   --watch            Watch mode for live updates
   --min-score <N>    Minimum score threshold (default: 3.0)
   --retries <N>      Max retries per entry (default: 3)
+  --retry-failed     Re-run entries that failed (up to --retries attempts)
   --help             Show this help
 
 Expected input format (TSV):
@@ -312,18 +266,14 @@ async function main(): Promise<void> {
     const config = parseArgs();
 
     if (config.showStatus) {
-        const state = new BatchState(config.stateFile);
-        state.load();
-        printSummary(state);
+        printSummary(new BatchStateView(resolve(config.stateFile)));
         return;
     }
 
     if (config.watch) {
         log.info('[Batch] Watch mode — press Ctrl+C to stop');
         const interval = setInterval(() => {
-            const state = new BatchState(config.stateFile);
-            state.load();
-            printSummary(state);
+            printSummary(new BatchStateView(resolve(config.stateFile)));
         }, 5000);
         process.on('SIGINT', () => {
             clearInterval(interval);
@@ -342,10 +292,6 @@ async function main(): Promise<void> {
 
 if (isDirectExecution(import.meta.url)) {
     main().catch((err) => {
-    if (err instanceof BatchNotImplementedError) {
-        log.error(`[Batch] ✗ ${err.message}`);
-        process.exit(3); // distinct from generic failure: "not supported"
-    }
         log.error(`[Batch] Fatal error: ${err.message}`);
         process.exit(1);
     });

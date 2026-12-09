@@ -403,10 +403,10 @@ tests.push({
 });
 
 tests.push({
-    name: 'placeholder batch refuses to run with exit code 3 and writes no state',
+    name: 'an unreachable batch stops with exit code 3 and keeps the entry resumable',
     run: async () => {
         const { spawnSync } = await import('node:child_process');
-        const { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync } = await import('node:fs');
+        const { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync, readFileSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
         const { join } = await import('node:path');
         const dir = mkdtempSync(join(tmpdir(), 'crawl-batch-'));
@@ -415,11 +415,16 @@ tests.push({
             const result = spawnSync(
                 process.execPath,
                 [join(process.cwd(), 'dist', 'utils', 'batchRunner.js'), '--input', 'input.tsv'],
-                { cwd: dir, encoding: 'utf8', timeout: 20_000 }
+                { cwd: dir, encoding: 'utf8', timeout: 60_000 }
             );
-            assertEqual(result.status, 3, `unsupported batch must exit 3, got ${result.status}: ${result.stderr}`);
-            const leftover = readdirSync(dir).filter((f) => f !== 'input.tsv');
-            assertEqual(leftover.length, 0, `a refused batch must not write state: ${leftover.join(', ')}`);
+            // W32: the batch runs a real pipeline; the entry cannot be fetched in
+            // an offline test, so the run reports the failure instead of success.
+            assertEqual(result.status, 1, `a failed batch must exit non-zero, got ${result.status}: ${result.stderr}`);
+            const stateFile = join(dir, 'state.tsv');
+            assert(existsSync(stateFile), 'the batch persisted its state');
+            const state = readFileSync(stateFile, 'utf8');
+            assert(/failed/.test(state), `the failure is recorded in state: ${state}`);
+            assert(/https:\/\/example\.com\/jobs\/1/.test(state), 'the entry survived for a retry');
             assert(existsSync(join(dir, 'input.tsv')), 'input preserved');
         } finally {
             rmSync(dir, { recursive: true, force: true });

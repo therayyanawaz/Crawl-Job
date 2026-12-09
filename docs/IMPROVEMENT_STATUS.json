@@ -1151,7 +1151,7 @@
     {
       "task_id": "W32",
       "title": "Implement the actual resumable batch workflow",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-18",
         "OPS-19",
@@ -1160,12 +1160,30 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/batchJob.ts: the batch engine — input parsing, durable tab-separated state with atomic writes, an explicit plan (what runs, what is skipped, what is blocked) and runBatchPlan() which persists after every transition.",
+        "runBatchPlan runs a real stage pipeline (fetch the job page → evaluate with the configured provider → record the score and report file). Completed means the evaluator returned a report; failures keep their reason and attempt count.",
+        "An interrupted run leaves `processing` in the state file, and the next run returns those entries to `pending` — so re-running the same command resumes instead of restarting.",
+        "Environment refusals (missing API key, spent budget, no provider) stop the batch and leave entries `pending` without burning an attempt, instead of being blamed on the job.",
+        "batchRunner.ts lost its placeholder `BatchNotImplementedError` path and its duplicate state class; it now drives the engine, seeds the state file before the first entry, adds --retry-failed, and resolves the state file next to --input (or into --output) instead of a CWD-relative batch/ folder."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 335 passed, 0 failed, 0 skipped across 47 suites; tsc=0.",
+        "batchJob suite (7): TSV parsed once and deduplicated with header rows ignored; state round-trips through save/load with attempts, error text and no temp file; a crashed `processing` entry is resumed as pending; a partial run reprocesses only unfinished entries and writes twice per entry; failures keep their reason and never count as completions; a missing key stops the batch with every entry still pending and zero attempts; source guard that the placeholder refusal is gone and the runner persists and evaluates.",
+        "containment: the stale 'placeholder batch refuses to run' expectation was replaced by a live run that asserts exit 1, a persisted state file recording the failure and the entry surviving for a retry."
+      ],
+      "evidence_paths": [
+        "src/utils/batchJob.ts",
+        "src/utils/batchRunner.ts",
+        "tests/batchJob.spec.js",
+        "tests/containment.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "The fetch stage only strips tags to text; pages that need JavaScript rendering produce a short description and are recorded as failures rather than being rendered."
+      ],
+      "next_action": "W33.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W33",
@@ -1528,9 +1546,9 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 31,
+    "verified": 32,
     "in_progress": 3,
-    "pending": 14,
+    "pending": 13,
     "total": 48
   }
 }

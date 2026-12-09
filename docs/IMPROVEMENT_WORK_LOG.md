@@ -329,6 +329,23 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Dedup and merge share one decision module; discarded columns are folded, not dropped.
 - Proven: 328 passed with PostgreSQL.
 
+
+### 2026-12-09 — W32 (verified)
+
+- Added src/utils/batchJob.ts: the batch engine — input parsing, durable tab-separated state with atomic writes, an explicit plan (what runs, what is skipped, what is blocked) and runBatchPlan() which persists after every transition.
+- runBatchPlan runs a real stage pipeline (fetch the job page → evaluate with the configured provider → record the score and report file). Completed means the evaluator returned a report; failures keep their reason and attempt count.
+- An interrupted run leaves `processing` in the state file, and the next run returns those entries to `pending` — so re-running the same command resumes instead of restarting.
+- Environment refusals (missing API key, spent budget, no provider) stop the batch and leave entries `pending` without burning an attempt, instead of being blamed on the job.
+- batchRunner.ts lost its placeholder `BatchNotImplementedError` path and its duplicate state class; it now drives the engine, seeds the state file before the first entry, adds --retry-failed, and resolves the state file next to --input (or into --output) instead of a CWD-relative batch/ folder.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 335 passed, 0 failed, 0 skipped across 47 suites; tsc=0.
+- batchJob suite (7): TSV parsed once and deduplicated with header rows ignored; state round-trips through save/load with attempts, error text and no temp file; a crashed `processing` entry is resumed as pending; a partial run reprocesses only unfinished entries and writes twice per entry; failures keep their reason and never count as completions; a missing key stops the batch with every entry still pending and zero attempts; source guard that the placeholder refusal is gone and the runner persists and evaluates.
+- containment: the stale 'placeholder batch refuses to run' expectation was replaced by a live run that asserts exit 1, a persisted state file recording the failure and the entry surviving for a retry.
+
+- The batch workflow exists, resumes after an interruption, and never marks an entry complete without a report.
+- Proven: 335 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
