@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 28,
+    "verified": 29,
     "in_progress": 3,
-    "pending": 17
+    "pending": 16
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -1050,7 +1050,7 @@
     {
       "task_id": "W29",
       "title": "Enforce durable aggregate and per-provider cost admission",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S19",
         "S35"
@@ -1058,12 +1058,28 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "costGuard is now one durable ledger keyed by UTC day holding every provider's tokens, cost and request count; switching provider no longer resets the counters.",
+        "admit(provider, estimatedTokens) reserves the request's estimated cost before the request is sent, so a ceiling holds under concurrency instead of being observed after the fact.",
+        "An aggregate ceiling (LLM_DAILY_BUDGET_USD) and an optional per-provider ceiling (LLM_PROVIDER_DAILY_BUDGET_USD) are both enforced, each with a distinct refusal reason.",
+        "An unreadable ledger fails closed (spending is refused) instead of restarting from zero; a ledger from a previous day does not carry its totals forward.",
+        "Ledger writes are atomic (temp file + rename), and isBudgetExceeded() was inverted-safe: it returns true only when a request would be refused.",
+        "llmExtractor admits each call through the ledger and drops the call (with a logged reason) when admission is refused."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 315 passed, 0 failed, 0 skipped across 44 suites; tsc=0.",
+        "costLedger suite (7): provider switch keeps both ledgers; a second call is refused once the estimate is spent; a provider ceiling blocks only that provider; a corrupt ledger refuses spending and the budget check agrees; yesterday's ledger does not block today; explicit zero budget is an opt-out and writes leave no temp file; the extractor admits through the ledger and stops on refusal."
+      ],
+      "evidence_paths": [
+        "src/utils/costGuard.ts",
+        "src/services/llmExtractor.ts",
+        "tests/costLedger.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Cost is estimated from a fixed per-provider rate table, not from provider-reported billing; the ceiling is only as accurate as those rates."
+      ],
+      "next_action": "W30."
     },
     {
       "task_id": "W30",
@@ -1480,7 +1496,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T11:03:14.891Z",
+  "last_updated": "2026-12-09T11:09:36.604Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

@@ -302,6 +302,12 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Versioned, atomic and bounded: corruption and growth are handled, not assumed away.
 - Proven: 308 passed with PostgreSQL.
 
+### 2026-12-09 — W29 (verified)
+
+- The budget is a ceiling enforced before spending, not a report after it.
+- Aggregate and per-provider limits both exist and fail closed.
+- Proven: 315 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

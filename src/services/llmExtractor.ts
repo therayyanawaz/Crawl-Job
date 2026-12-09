@@ -7,7 +7,7 @@ import { groundExtraction } from './grounding.js';
 /** Bump when the extraction prompt or record schema changes; invalidates the cache. */
 export const EXTRACTION_PROMPT_VERSION = 'extract-v1';
 import { getCachedResult, setCachedResult } from '../utils/llmCache.js';
-import { getDailySpend, isBudgetExceeded, recordTokenUsage } from '../utils/costGuard.js';
+import { admit, getDailySpend, recordTokenUsage } from '../utils/costGuard.js';
 
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
 
@@ -531,7 +531,14 @@ async function _extractWithConfig(
         );
     }
 
-    if (isBudgetExceeded(activeConfig.provider)) {
+    // W29: charge the request's estimated cost before it is sent, so a budget is
+    // a ceiling rather than a post-hoc observation.
+    const admission = admit(activeConfig.provider, 4000);
+    if (!admission.admitted) {
+        logExtractorWarn(
+            `LLM call refused (${admission.reason}) for ${activeConfig.provider}: ` +
+            `provider spent ${admission.spentProviderUSD.toFixed(4)}, total ${admission.spentTotalUSD.toFixed(4)}`
+        );
         return [];
     }
 
