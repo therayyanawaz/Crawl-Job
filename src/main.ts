@@ -36,9 +36,9 @@ import { logHealthReport, writeHealthReport } from './utils/healthCheck.js';
 import { sendAlert, alertOnHealthReport, sendStartupAlert, sendCompletionAlert } from './utils/alerts.js';
 import {
     init as initDomainQueue,
-    canProceed,
-    recordRequest,
-    releaseRequest,
+    acquire,
+    release,
+    startCooldown,
     cleanup as cleanupDomainQueue,
 } from './utils/domainQueue.js';
 import {
@@ -141,9 +141,10 @@ function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function markDomainSlotAcquired(request: any, domain: string): void {
+function markDomainSlotAcquired(request: any, domain: string, leaseId: string | null): void {
     request.userData = request.userData ?? {};
     request.userData.__domainQueueDomain = domain;
+    request.userData.__domainQueueLease = leaseId;
     request.userData.__domainQueueAcquired = true;
 }
 
@@ -153,8 +154,10 @@ async function releaseDomainSlotIfAcquired(request: any): Promise<void> {
         return;
     }
 
-    await releaseRequest(userData.__domainQueueDomain);
+    // W24: release the exact lease that was granted, not "a" slot.
+    release(userData.__domainQueueLease ?? null);
     userData.__domainQueueAcquired = false;
+    userData.__domainQueueLease = null;
 }
 
 // ─── Proxy Bootstrap ──────────────────────────────────────────────────────────
@@ -421,16 +424,18 @@ const maxConcurrency = hasPaidProxy
 
                 const gateStart = Date.now();
                 const gateTimeoutMs = 2 * 60_000;
-                while (!(await canProceed(domain))) {
+                let admission = await acquire(domain, { leaseMs: 5 * 60_000 });
+                while (!admission.granted) {
                     if (Date.now() - gateStart > gateTimeoutMs) {
-                        hookLog.warning(`[RateLimit] Gate timeout for ${domain} after 2 min. Proceeding anyway.`);
+                        hookLog.warning(
+                            `[RateLimit] Gate timeout for ${domain} after 2 min (${admission.reason}). Proceeding anyway.`
+                        );
                         break;
                     }
-                    await sleep(1_000);
+                    await sleep(Math.max(250, Math.min(admission.retryAfterMs, 5_000)));
+                    admission = await acquire(domain, { leaseMs: 5 * 60_000 });
                 }
-
-                await recordRequest(domain);
-                markDomainSlotAcquired(request, domain);
+                markDomainSlotAcquired(request, domain, admission.leaseId);
 
                 try {
                     // Free proxies get 2x the delay to avoid triggering blocks
@@ -498,6 +503,9 @@ const maxConcurrency = hasPaidProxy
                 // Rule 1: Soft block (429 Too Many Requests)
                 if (status === 429) {
                     reqLog.warning(`[${domain}] Rate limited (429) — backing off ${request.retryCount} min`);
+                    // W24: the whole domain cools down, so parallel requests stop
+                    // hammering a host that already said no.
+                    startCooldown(domain, 60_000);
                     if (session) session.markBad();
                     recordRateLimitHit();
                     await handleViolation(domain, `HTTP 429 rate-limit`, status);
@@ -506,6 +514,7 @@ const maxConcurrency = hasPaidProxy
                 // Rule 2: Hard block (403 Forbidden)
                 else if (status === 403) {
                     reqLog.error(`[${domain}] Hard blocked (403) — flagging for proxy escalation`);
+                    startCooldown(domain, 5 * 60_000);
                     if (session) session.markBad();
                     recordRateLimitHit();
                     request.userData.needsResidentialProxy = true;

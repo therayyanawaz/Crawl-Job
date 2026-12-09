@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 23,
+    "verified": 24,
     "in_progress": 3,
-    "pending": 22
+    "pending": 21
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -879,7 +879,7 @@
     {
       "task_id": "W24",
       "title": "Enforce atomic domain admission, attempt leases and cooldowns",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "RT-13",
         "RT-14",
@@ -890,12 +890,25 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "domainQueue.acquire(domain, {leaseMs}) admits and reserves in one synchronous section, returning a lease id or a refusal with a reason (cooldown, rate-limit, concurrency) and a retry hint; the old canProceed/recordRequest pair allowed two callers to pass the same free slot.",
+        "Leases expire, so a crashed or closed page cannot wedge a domain at its concurrency cap; release() is idempotent and only frees the lease that was granted.",
+        "startCooldown()/cooldownUntil() block admission for a whole domain; a 429 now cools the domain for 60s and a 403 for 5 minutes, so parallel requests stop hammering a host that already refused.",
+        "Domain stats report the cooldown deadline and the number of live leases.",
+        "The navigation hook waits on refusal reasons with the server's retry hint instead of a fixed 1s poll, and releases the exact lease in its finally path."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 281 passed, 0 failed, 0 skipped across 39 suites; tsc=0.",
+        "admission suite (5): 12 concurrent acquires never exceed the cap; an expired lease frees its slot without release and the cap is enforced before expiry; release is idempotent and foreign ids are no-ops; a cooldown blocks all callers, reports its deadline and lifts on time; the hook uses acquire(), releases the granted lease and installs the 429/403 cooldowns."
+      ],
+      "evidence_paths": [
+        "src/utils/domainQueue.ts",
+        "src/main.ts",
+        "tests/admission.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "W25."
     },
     {
       "task_id": "W25",
@@ -1406,7 +1419,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:09:51.760Z",
+  "last_updated": "2026-12-09T10:14:27.694Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

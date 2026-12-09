@@ -30,6 +30,9 @@ export interface DomainStats {
     lastRequestAt: Date | null;
     totalRequests: number;
     totalBlocked: number;     // Times canProceed returned false
+    /** Epoch ms when the current cooldown lifts, or null. */
+    cooldownUntil: number | null;
+    activeLeases: number;
 }
 
 // ─── Internal State ───────────────────────────────────────────────────────────
@@ -46,6 +49,109 @@ const lastRequestAt: Map<string, number> = new Map();
 /** Lifetime totals per domain. */
 const totalRequests: Map<string, number> = new Map();
 const totalBlocked: Map<string, number> = new Map();
+
+/** W24 — tickets handed out by acquire(). A lease that is never released still expires. */
+interface Lease {
+    domain: string;
+    expiresAt: number;
+}
+
+const leases: Map<string, Lease> = new Map();
+let leaseSeq = 0;
+
+/** Domains under a cooldown (e.g. after a 429), with the moment it lifts. */
+const cooldowns: Map<string, number> = new Map();
+
+const DEFAULT_LEASE_MS = 60_000;
+
+export interface AcquireResult {
+    granted: boolean;
+    leaseId: string | null;
+    retryAfterMs: number;
+    reason: 'granted' | 'rate-limit' | 'concurrency' | 'cooldown';
+}
+
+/** Drops expired leases so a crashed page cannot hold a domain forever. */
+function sweepExpired(now: number): void {
+    for (const [id, lease] of leases) {
+        if (lease.expiresAt <= now) {
+            leases.delete(id);
+            const active = activeConcurrent.get(lease.domain) ?? 0;
+            activeConcurrent.set(lease.domain, Math.max(0, active - 1));
+        }
+    }
+}
+
+function cooldownRemaining(domain: string, now: number): number {
+    const until = cooldowns.get(domain) ?? 0;
+    if (until <= now) {
+        if (until !== 0) cooldowns.delete(domain);
+        return 0;
+    }
+    return until - now;
+}
+
+/**
+ * Atomically admits a request and reserves its slot. Check and reservation
+ * happen in one synchronous section, so two concurrent callers cannot both
+ * observe the same free slot.
+ */
+export async function acquire(domain: string, opts: { leaseMs?: number } = {}): Promise<AcquireResult> {
+    const now = Date.now();
+    sweepExpired(now);
+
+    const cooling = cooldownRemaining(domain, now);
+    if (cooling > 0) {
+        totalBlocked.set(domain, (totalBlocked.get(domain) ?? 0) + 1);
+        return { granted: false, leaseId: null, retryAfterMs: cooling, reason: 'cooldown' };
+    }
+
+    const config = getRateLimitConfig(domain);
+    const live = getLiveTimestamps(domain);
+    const active = activeConcurrent.get(domain) ?? 0;
+
+    if (live.length >= config.maxRequestsPerMinute) {
+        totalBlocked.set(domain, (totalBlocked.get(domain) ?? 0) + 1);
+        const oldest = live[0] ?? now;
+        return { granted: false, leaseId: null, retryAfterMs: Math.max(0, oldest + 60_000 - now), reason: 'rate-limit' };
+    }
+    if (active >= config.maxConcurrentPerDomain) {
+        totalBlocked.set(domain, (totalBlocked.get(domain) ?? 0) + 1);
+        return { granted: false, leaseId: null, retryAfterMs: 500, reason: 'concurrency' };
+    }
+
+    const leaseMs = Math.max(1_000, opts.leaseMs ?? DEFAULT_LEASE_MS);
+    const leaseId = `${domain}#${++leaseSeq}`;
+    leases.set(leaseId, { domain, expiresAt: now + leaseMs });
+    live.push(now);
+    requestTimestamps.set(domain, live);
+    activeConcurrent.set(domain, active + 1);
+    lastRequestAt.set(domain, now);
+    totalRequests.set(domain, (totalRequests.get(domain) ?? 0) + 1);
+    return { granted: true, leaseId, retryAfterMs: 0, reason: 'granted' };
+}
+
+/** Releases a lease exactly once; an unknown or expired id is a no-op. */
+export function release(leaseId: string | null): void {
+    if (!leaseId) return;
+    const lease = leases.get(leaseId);
+    if (!lease) return;
+    leases.delete(leaseId);
+    const active = activeConcurrent.get(lease.domain) ?? 0;
+    activeConcurrent.set(lease.domain, Math.max(0, active - 1));
+}
+
+/** Blocks new admissions for `ms`; used after a 429/403 response. */
+export function startCooldown(domain: string, ms: number): number {
+    const until = Date.now() + Math.max(0, ms);
+    cooldowns.set(domain, until);
+    return until;
+}
+
+export function cooldownUntil(domain: string): number | null {
+    const remaining = cooldownRemaining(domain, Date.now());
+    return remaining > 0 ? Date.now() + remaining : null;
+}
 
 /** Cleanup interval handle (stored so cleanup() can cancel it). */
 let cleanupIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -180,6 +286,8 @@ export async function getDomainStats(domain: string): Promise<DomainStats> {
         lastRequestAt: ts ? new Date(ts) : null,
         totalRequests: totalRequests.get(domain) ?? 0,
         totalBlocked: totalBlocked.get(domain) ?? 0,
+        cooldownUntil: cooldownUntil(domain),
+        activeLeases: [...leases.values()].filter((l) => l.domain === domain).length,
     };
 }
 
@@ -203,6 +311,8 @@ export async function getAllDomainStats(): Promise<DomainStats[]> {
 export async function resetCounters(): Promise<void> {
     requestTimestamps.clear();
     activeConcurrent.clear();
+    leases.clear();
+    cooldowns.clear();
     lastRequestAt.clear();
     totalRequests.clear();
     totalBlocked.clear();

@@ -269,6 +269,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - The operator's threshold is no longer silently raised.
 - Proven: 276 passed with PostgreSQL.
 
+### 2026-12-09 — W24 (verified)
+
+- Admission is atomic: no window between 'is it free' and 'take it'.
+- Leases expire, so a crashed page cannot hold a domain forever.
+- 429/403 cool the whole domain, not just the request that saw it.
+- Proven: 281 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
