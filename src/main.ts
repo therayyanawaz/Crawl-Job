@@ -34,6 +34,7 @@ import {
 } from './utils/metrics.js';
 import { logHealthReport, writeHealthReport } from './utils/healthCheck.js';
 import { sendAlert, alertOnHealthReport, sendStartupAlert, sendCompletionAlert } from './utils/alerts.js';
+import { proxyPool } from './utils/proxyPool.js';
 import {
     init as initDomainQueue,
     acquire,
@@ -140,6 +141,9 @@ function getSearchQueries(): SearchQuery[] {
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/** W25: which proxy carried a request, keyed by Crawlee's request id. */
+const lastProxyByRequest = new Map<string, string>();
 
 function markDomainSlotAcquired(request: any, domain: string, leaseId: string | null): void {
     request.userData = request.userData ?? {};
@@ -266,28 +270,51 @@ async function runHeadlessCrawler(
     log.info(`  Mode: ${hasPaidProxy ? 'AGGRESSIVE (paid proxy — resource blocking ON)' : 'CONSERVATIVE (free proxy — stealth mode)'}`);
     log.info('═'.repeat(60) + '\n');
 
+    // W25: selection reads the live pool, so rotation and crawling cannot diverge.
+    proxyPool.replaceAll(validPool.map((p) => p.url));
+    log.info(`[Proxy] Pool seeded with ${proxyPool.size} proxies.`);
     const proxyConfiguration = new ProxyConfiguration({
-        proxyUrls: validPool.map((p) => p.url),
+        newUrlFunction: (_sessionId, options) => {
+            const chosen = proxyPool.choose();
+            if (!chosen) {
+                log.warning('[Proxy] No proxy currently available — request will go direct.');
+                return null;
+            }
+            // Remember which proxy carried the request so its outcome credits it.
+            const key = (options?.request as any)?.id;
+            if (key) lastProxyByRequest.set(key, chosen);
+            return chosen;
+        },
     });
 
     // ── Background timers ─────────────────────────────────────────────────────
 
     const proxyTimer = setInterval(async () => {
-        log.info('[Scheduler] Revalidating proxy pool…');
-        validPool = await revalidatePool(validPool);
-        if (validPool.length < PROXY_MIN_COUNT) {
+        const before = proxyPool.stats();
+        log.info(
+            `[Scheduler] Proxy health: ${before.available}/${before.total} available, ` +
+            `${before.down} quarantined, ${before.dropped} dropped.`
+        );
+        // Health comes from real traffic; the timed pass only replenishes what is missing.
+        if (!proxyPool.needsRefill()) return;
+
+        log.info(`[Scheduler] Pool below minimum (${before.available} < ${PROXY_MIN_COUNT}) — fetching fresh proxies…`);
+        try {
             const freshRaw = await fetchAllFreeProxies();
             const freshValid = await validateProxies(freshRaw, { timeoutMs: 10000, maxResponseTimeMs: 8000 }, 20);
-            validPool.push(...freshValid.filter((p) => !validPool.some((e) => e.url === p.url)));
-            log.info(`[Scheduler] Pool replenished to ${validPool.length} proxies.`);
-            if (validPool.length < PROXY_MIN_COUNT) {
-                recordProxyFailure();
-                await sendAlert('critical', 'Proxy pool critically low after replenishment', {
-                    poolSize: validPool.length, minimum: PROXY_MIN_COUNT,
-                });
-            }
+            const added = proxyPool.add(freshValid.map((p) => p.url));
+            log.info(`[Scheduler] Added ${added} prox(y|ies); pool now ${proxyPool.availableCount()} available.`);
+        } catch (err: any) {
+            log.warning(`[Scheduler] Proxy replenishment failed: ${err?.message ?? err}`);
+        }
+        if (proxyPool.availableCount() < PROXY_MIN_COUNT) {
+            recordProxyFailure();
+            await sendAlert('critical', 'Proxy pool critically low after replenishment', {
+                poolSize: proxyPool.availableCount(), minimum: PROXY_MIN_COUNT,
+            });
         }
     }, PROXY_REFRESH_INTERVAL_MS);
+    proxyTimer.unref();
 
     const monitorTimer = setInterval(async () => {
         await printCurrentStatus();
@@ -467,6 +494,17 @@ const maxConcurrency = hasPaidProxy
                 try {
                     const latencyMs = getRequestLatencyMs(request);
                     recordRequestSuccess(latencyMs ?? undefined);
+
+                    // W25: credit or quarantine the proxy that actually carried this request.
+                    const requestKey: string | undefined = (request as any).id;
+                    const usedProxy = requestKey ? lastProxyByRequest.get(requestKey) : undefined;
+                    if (usedProxy) {
+                        if (requestKey) lastProxyByRequest.delete(requestKey);
+                        const badStatus = response ? (detectRateLimitByStatus(response) || [403, 407].includes(response.status())) : false;
+                        const pageBlocked = page ? await isBlocked(page).catch(() => false) : false;
+                        if (badStatus || pageBlocked) proxyPool.recordFailure(usedProxy);
+                        else proxyPool.recordSuccess(usedProxy);
+                    }
 
                     if (!ENABLE_RATE_LIMITING) return;
 

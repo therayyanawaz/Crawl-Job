@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 24,
+    "verified": 25,
     "in_progress": 3,
-    "pending": 21
+    "pending": 20
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -913,7 +913,7 @@
     {
       "task_id": "W25",
       "title": "Repair active proxy selection and periodic work",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "RT-12",
         "RT-23"
@@ -921,12 +921,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/proxyPool.ts: a mutable pool with round-robin selection over currently available proxies, exponential quarantine (30s doubling to 30min), automatic drop after maxConsecutiveFailures, and needsRefill()/stats().",
+        "Crawlee's ProxyConfiguration now uses newUrlFunction backed by the live pool. Previously the pool was snapshotted into proxyUrls at startup and the refresh timer replaced a local variable, so dead proxies stayed in rotation for the whole run.",
+        "Health is learned from real traffic: each request remembers its proxy and the post-navigation hook credits success or quarantines on 403/407/rate-limit/block.",
+        "p47the refresh timer no longer revalidates the whole pool on a schedule; it replenishes only when the available count falls below the minimum, and it is unref'd so it cannot keep the process alive.",
+        "Proxy statistics mask credentials (user:pass@) so a pool dump is not a password dump."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 288 passed, 0 failed, 0 skipped across 40 suites; tsc=0.",
+        "proxyPool suite (7): round-robin covers every proxy; a failed proxy is never selected and returns after its backoff; backoff doubles and a repeatedly failing proxy is dropped; a success clears the failure count; min-count triggers refill and add() keeps history; stats and maskProxyUrl never expose credentials; main.ts reads the live pool and credits both outcomes."
+      ],
+      "evidence_paths": [
+        "src/utils/proxyPool.ts",
+        "src/main.ts",
+        "tests/proxyPool.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Free-proxy replenishment still depends on the upstream free-proxy lists being reachable; failures there are logged rather than hidden."
+      ],
+      "next_action": "W26."
     },
     {
       "task_id": "W26",
@@ -1419,7 +1434,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:14:27.694Z",
+  "last_updated": "2026-12-09T10:29:40.350Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

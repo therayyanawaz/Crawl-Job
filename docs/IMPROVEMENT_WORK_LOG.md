@@ -276,6 +276,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - 429/403 cool the whole domain, not just the request that saw it.
 - Proven: 281 passed with PostgreSQL.
 
+### 2026-12-09 — W25 (verified)
+
+- Live pool: rotation can no longer diverge from selection.
+- Health from real outcomes, with quarantine and expiry rather than a static snapshot.
+- Credentials in proxy URLs are masked wherever the pool is reported.
+- Proven: 288 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
