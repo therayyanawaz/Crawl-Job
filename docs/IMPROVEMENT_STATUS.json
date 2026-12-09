@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 10,
-    "in_progress": 6,
-    "pending": 32
+    "verified": 18,
+    "in_progress": 5,
+    "pending": 25
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -520,7 +520,7 @@
     {
       "task_id": "W15",
       "title": "Repair model credentials, keychain lifecycle and secret export",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S13",
         "S29",
@@ -533,17 +533,37 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Keys are sealed with AES-256-GCM and a random per-value salt; the legacy static-salt form is still readable and migrates on the next save.",
+        "Keychain results are typed: unavailable, write error and delete error are reported instead of being swallowed. A keychain save records a nonsecret inventory entry, and a profile clear/delete also enumerates keychain accounts, so keychain-only credentials are removed.",
+        "Silent downgrade removed: without a keychain the key is only stored when MODEL_SELECT_ALLOW_FILE_STORAGE=1; otherwise the save fails with an explicit reason and message.",
+        "Profile names are validated (dots/separators refused) so a name cannot address another profile's config path.",
+        "Export validates model id and key values, encodes dotenv values with quoting, merges unrelated lines, writes atomically with mode 0600 and rejects newline injection.",
+        "validateApiKey returns verified/rejected/rate_limited/unverified/not_required; an unknown provider is rejected, 429 and network errors are never 'valid', and the interactive flow labels unverified keys."
+      ],
+      "tests": [
+        "model-select: npx tsc --noEmit -> 0; npm test -> 31 passed in 4 files",
+        "w15-credentials suite (10): keychain storage, no silent downgrade, opt-in file storage, keychain-only clear, orphan-account clear, delete failure reported, invalid profile name, dotenv quoting, atomic merged export, newline refusal",
+        "validate suite (7): unknown provider, none-auth, 200/401/403/429/500 and network failure states"
+      ],
+      "evidence_paths": [
+        "model-select/src/utils/config.ts",
+        "model-select/src/utils/keychain.ts",
+        "model-select/src/utils/validate.ts",
+        "model-select/src/utils/w15-credentials.test.ts",
+        "model-select/src/utils/validate.test.ts",
+        "model-select/src/commands/clear.ts",
+        "model-select/src/commands/profiles-delete.ts",
+        "model-select/src/flow/interactive.ts"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "None; verified. Keychain unavailable/save/delete paths are exercised with a mock keytar, not a real OS keychain."
     },
     {
       "task_id": "W16",
       "title": "Fix provider resolution and normalized configuration",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S03",
         "S08",
@@ -552,17 +572,33 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/providers/resolve.ts: one resolution returning resolved/unsupported/misconfigured/ambiguous, with the detect()-enriched entry kept for fetch().",
+        "fetchEntryResult() exposes resolution plus jobs plus fetch error; fetchJobsForEntry() delegates, so a caller cannot lose the detected `api`/slug fields.",
+        "Auto-detection never selects an aggregate feed from a company display name (RemoteOK and IBM name matching removed).",
+        "normalizeProviderEntry trims known fields, requires a name and accepts only absolute http(s) careers/api URLs; the caller's entry is never mutated.",
+        "Orchestrator logs the resolution outcome and skips non-resolved entries explicitly."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 210 passed, 0 failed, 5 skipped (PostgreSQL-gated ingest tests)",
+        "resolution suite (12): Workday/Workable detection output survives, explicit provider gets detection fields, Remote Tools stays Workable, IBM-like name stays Greenhouse, aggregate feed explicit-only, unknown provider misconfigured, non-HTTP URL refused, ambiguous two-provider case, injected provider receives detected entry, normalization, deterministic order"
+      ],
+      "evidence_paths": [
+        "src/providers/resolve.ts",
+        "src/providers/index.ts",
+        "src/providers/remoteok.ts",
+        "src/providers/ibm.ts",
+        "src/orchestrator.ts",
+        "tests/resolution.spec.js"
+      ],
       "commit": null,
       "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "next_action": "None; verified."
     },
     {
       "task_id": "W17",
       "title": "Repair Greenhouse, Ashby, Lever and SmartRecruiters end to end",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S02",
         "S04",
@@ -573,17 +609,37 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Job carries sourceJobId, applyUrl, descriptionFormat, remoteMode, locations, updatedAt and structured compensation; providerJobToRawListing() maps them into the pipeline record once.",
+        "Greenhouse keeps the requested content, location.name, source id, and separates first_published (postedAt) from updated_at.",
+        "Ashby uses jobUrl/applyUrl/publishedAt, honours isListed=false, keeps secondary locations, and reads currency/interval without inventing USD.",
+        "Lever keeps descriptionPlain or HTML description plus list sections, apply URL, source id and supports jobs.eu.lever.co -> api.eu.lever.co.",
+        "SmartRecruiters paginates with real limit/offset/status parameters, hydrates a bounded number of detail refs with concurrency 4, builds the applicant URL from the company identifier, and never uses the API `ref` as the job link."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 215 passed, 0 failed, 5 skipped",
+        "adapters suite (5): Greenhouse content/location/times, Ashby without id and with hidden posting, Lever sections/apply/EU host, SmartRecruiters hydration and applicant URL, page-two failure keeps page one and an unhydrated record is refused by the ingestion boundary"
+      ],
+      "evidence_paths": [
+        "src/providers/_types.ts",
+        "src/domain/providerRecord.ts",
+        "src/sources/types.ts",
+        "src/providers/greenhouse.ts",
+        "src/providers/ashby.ts",
+        "src/providers/lever.ts",
+        "src/providers/smartrecruiters.ts",
+        "tests/adapters.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Live API shapes are exercised with sanitized fixtures only; no live canary was run."
+      ],
+      "next_action": "None for code; live canaries remain opt-in (W20/W43)."
     },
     {
       "task_id": "W18",
       "title": "Finish the remaining adapter contracts, pagination and dates",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S02",
         "S07",
@@ -594,12 +650,34 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Workable preserves blank table cells (no column shift), resolves the real link, derives the source id from the URL, parses the posted column and never fabricates a slug; a linkless row is skipped.",
+        "Workday skips postings without a path, keeps page one when a later page fails, and hydrates a bounded number (25, concurrency 3) of detail descriptions.",
+        "Recruitee/IBM/SolidJobs/Glints keep the description their API returned; RemoteOK/Remotive/WorkingNomads keep source id, apply URL and description format; Jobstreet keeps the refnr as source id and does not promote a teaser to a description; Arbeitsagentur keeps refnr as sourceJobId."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 223 passed, 0 failed, 5 skipped",
+        "adapters2 suite (8): Workable blank cells and no fabricated slug, Workday page-two failure plus hydration, Recruitee description/apply/id, Jobstreet relative link and teaser policy, SolidJobs description, Arbeitsagentur source id, empty feed is empty, malformed feed row skipped"
+      ],
+      "evidence_paths": [
+        "src/providers/workable.ts",
+        "src/providers/workday.ts",
+        "src/providers/recruitee.ts",
+        "src/providers/ibm.ts",
+        "src/providers/solidjobs.ts",
+        "src/providers/glints.ts",
+        "src/providers/jobstreet.ts",
+        "src/providers/arbeitsagentur.ts",
+        "src/providers/remoteok.ts",
+        "src/providers/remotive.ts",
+        "src/providers/workingnomads.ts",
+        "tests/adapters2.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Grid adapters (Glints, Jobstreet, Arbeitsagentur, Workable) still have no description source, so their records stay incomplete and are refused by the ingestion contract until a detail fetch exists."
+      ],
+      "next_action": "Add bounded detail hydration for the grid adapters if their APIs expose one; otherwise record the limitation in the capability registry (W46)."
     },
     {
       "task_id": "W19",
@@ -615,20 +693,22 @@
         "W16"
       ],
       "changes": [
-        "JSearch keys use a per-key cooldown; a throttled key is never resent, cooldowns survive the process and are only cleared explicitly (S25).",
-        "JSearch reports misconfigured/rate_limited/failed instead of empty success, validates maxResults and preserves the upstream job id.",
-        "JSearch salary strings no longer invent a currency; the period is preserved."
+        "JSearch per-key cooldown and explicit source outcomes (earlier work) remain in force.",
+        "SERP hits are leads: generic hubs, blogs, company pages and search pages are recognised and dropped; widget/organic results keep an empty company and an empty description so they cannot count as usable jobs, and the source reports partial with a reason.",
+        "Keyword matching used by the direct sources is token-aware (shared with W21)."
       ],
       "tests": [
-        "node tests/run.mjs -> JSearch cooldown and no-credential tests pass"
+        "node tests/run.mjs -> 230 passed, 0 failed, 5 skipped",
+        "eligibility suite: generic SERP URL classification and a mocked SERP response yielding one lead with empty company/description and status partial"
       ],
       "evidence_paths": [
+        "src/sources/serperApi.ts",
         "src/sources/jsearchApi.ts",
-        "tests/containment.spec.js"
+        "tests/eligibility.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Repair Serper pagination/result completeness and the remaining direct-source contracts (S23, S24, S26)."
+      "next_action": "Wire the shared JSON-LD @graph/MonetaryAmount parsing and the fail-closed paid-request admission shared with W29; then hydrate SERP candidates through a detail fetch."
     },
     {
       "task_id": "W20",
@@ -663,21 +743,23 @@
         "W07"
       ],
       "changes": [
-        "Added src/utils/compensation.ts: currency, scale (k/lakh/lac/LPA/Cr/million), pay period and annualisation; unknown values return null.",
-        "Salary filter now rejects only confident out-of-range annual figures; currencies are never compared without conversion and unknown periods pass (CX-04).",
-        "Experience years and opening counts are no longer read as salary."
+        "Structured compensation parsing (currency, scale, period, annualisation) with unknown values kept unknown (earlier work).",
+        "Added src/utils/matching.ts: word-boundary keyword matching, so \"intern\" no longer matches \"International\"; workplace mode is parsed separately from geography; a location restriction phrase pins eligibility to the named place.",
+        "Location filter now applies block rules before always_allow, so \"Remote - United States only\" fails a US block even when Remote is always allowed; unknown location/description pass with an explicit reason kept on the verdict."
       ],
       "tests": [
-        "node tests/run.mjs -> LPA, monthly, experience-years and unknown-currency tests pass"
+        "node tests/run.mjs -> 230 passed, 0 failed, 5 skipped",
+        "eligibility suite (7): LPA/monthly/decimal salary vs annual INR, unmatched currency and unknown salary, intern word boundary, Remote-US-only vs plain Remote vs Remote-India, unknown-location reason, SERP policy"
       ],
       "evidence_paths": [
         "src/utils/compensation.ts",
+        "src/utils/matching.ts",
         "src/utils/filterPipeline.ts",
-        "tests/containment.spec.js"
+        "tests/eligibility.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
       "blockers": [],
-      "next_action": "Implement shared eligibility rules (remote constraint, internship semantics) and remaining CX-05/S26/OPS-30 items."
+      "next_action": "Move candidate availability/role priorities/salary target into validated user configuration and apply the same rules in the reverse ATS scanner (W35)."
     },
     {
       "task_id": "W22",
@@ -1247,12 +1329,12 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-08",
+  "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 14,
+    "verified": 18,
     "in_progress": 5,
-    "pending": 29,
+    "pending": 25,
     "total": 48
   }
 }

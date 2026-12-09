@@ -261,3 +261,75 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
   ledger for the exact claim per package.
 - Deployment, live database migrations and provider live tests were **not**
   executed in this environment.
+
+## 2026-12-09 — W15 credentials, keychain lifecycle and export
+
+- model-select now seals keys with AES-256-GCM and a random per-value salt; the
+  legacy static-salt ciphertext still decrypts and is rewritten on the next save.
+- Keychain calls return typed results (unavailable / error) instead of swallowing
+  failures. A keychain save records a nonsecret inventory entry, and clearing or
+  deleting a profile also enumerates keychain accounts, so a keychain-only
+  credential is actually removed.
+- Silent downgrade is gone: with no keychain, a key is stored in the config file
+  only when `MODEL_SELECT_ALLOW_FILE_STORAGE=1`; otherwise the save fails and
+  says why.
+- Export validates and quotes dotenv values, merges unrelated lines, writes
+  atomically with mode 0600 and refuses newline injection.
+- `validateApiKey` reports verified/rejected/rate_limited/unverified/not_required;
+  an unknown provider is rejected and a 429 or network failure is never "valid".
+- Verified: `npx tsc --noEmit` 0, `npm test` 31 passed in 4 files.
+
+## 2026-12-09 — W16 provider resolution
+
+- New `src/providers/resolve.ts` returns resolved/unsupported/misconfigured/
+  ambiguous with the detect()-enriched entry. `fetchEntryResult()` keeps the
+  reason when nothing was fetched, so "zero jobs" is distinguishable from
+  "no provider" and "ambiguous".
+- Aggregate feeds are no longer selected from a company display name (RemoteOK,
+  IBM); explicit selection still works.
+- Verified: 210 passed, 0 failed, 5 skipped.
+
+## 2026-12-09 — W17 Greenhouse, Ashby, Lever, SmartRecruiters
+
+- `Job` now carries sourceJobId, applyUrl, descriptionFormat, remoteMode,
+  locations, updatedAt and structured compensation; `providerJobToRawListing()`
+  is the single mapping into the pipeline record.
+- Greenhouse keeps content, location.name and separates posted from updated time.
+- Ashby uses jobUrl/applyUrl/publishedAt, honours isListed, keeps secondary
+  locations and reads currency without inventing USD.
+- Lever keeps descriptions (plain, HTML or list sections), apply URL and EU hosts.
+- SmartRecruiters paginates with real parameters, hydrates bounded detail refs and
+  never uses the API `ref` as the applicant link.
+- Verified: 215 passed, 0 failed, 5 skipped.
+
+## 2026-12-09 — W18 remaining adapters
+
+- Workable: blank cells preserved, real link only, no fabricated slug, source id
+  and posted date parsed.
+- Workday: page-two failure keeps page one; bounded detail hydration fills the
+  description.
+- Recruitee, IBM, SolidJobs, Glints, RemoteOK, Remotive and Working Nomads keep
+  the description/source id/apply URL they actually received.
+- Jobstreet and Arbeitsagentur keep a real source id; a teaser is not promoted to
+  a description.
+- Verified: 223 passed, 0 failed, 5 skipped.
+
+## 2026-12-09 — W19 direct SERP discovery (in progress)
+
+- SERP hits are leads: generic hubs, blogs, company and search pages are dropped,
+  and a kept lead has an empty company and an empty description, so it cannot
+  count as a usable job. The source reports `partial` with that reason.
+- Still open: JSON-LD @graph/MonetaryAmount parsing, SERP candidate hydration and
+  the paid-request admission shared with W29.
+
+## 2026-12-09 — W21 eligibility (in progress)
+
+- New `src/utils/matching.ts`: word-boundary keyword matching ("intern" no longer
+  matches "International"), workplace mode parsed separately from geography, and
+  location restriction phrases.
+- Location filter applies block rules before `always_allow`, so
+  "Remote - United States only" fails a US block; unknown location/description
+  pass with an explicit reason kept on the verdict.
+- Verified: 230 passed, 0 failed, 5 skipped.
+- Still open: candidate policy from validated user configuration and the same
+  rules inside the reverse ATS scanner (W35).
