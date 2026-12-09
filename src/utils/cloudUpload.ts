@@ -39,6 +39,7 @@ import * as path from 'path';
 import * as https from 'https';
 import * as http from 'http';
 import { log } from 'crawlee';
+import { buildPlan, executePlan } from './operationPlan.js';
 import type { ArchiveManifest } from './archive.js';
 import 'dotenv/config';
 
@@ -323,13 +324,37 @@ export async function uploadAllPendingArchives(): Promise<{ uploaded: number; fa
 
     log.info(`[CloudUpload] ${pending.length} archive(s) pending upload out of ${allArchives.length} total.`);
 
+    // W39: one plan, executed item by item; a failure stops the rest so a
+    // half-uploaded set is not reported as a clean run.
+    const plan = buildPlan(
+        'upload',
+        'apply',
+        null,
+        pending.map((fp) => ({
+            id: path.relative(ARCHIVES_ROOT, fp).split(path.sep).join('/'),
+            path: fp,
+            sizeBytes: fs.statSync(fp).size,
+        })),
+    );
+    const byId = new Map(pending.map((fp) => [path.relative(ARCHIVES_ROOT, fp).split(path.sep).join('/'), fp]));
+    log.info(`[CloudUpload] Plan ${plan.hash.slice(0, 12)}: ${plan.items.length} object(s).`);
+
+    const report = await executePlan(plan, async (item) => {
+        const ok = await uploadArchive(byId.get(item.id)!);
+        if (!ok) throw new Error(`upload of ${item.id} did not verify`);
+    });
+
     let uploaded = 0;
     let failed = 0;
-
-    for (const fp of pending) {
-        const ok = await uploadArchive(fp);
-        if (ok) uploaded++;
-        else failed++;
+    for (const outcome of report.outcomes) {
+        if (outcome.status === 'applied') uploaded++;
+        else if (outcome.status === 'failed') {
+            failed++;
+            log.error(`[CloudUpload] ${outcome.id}: ${outcome.error}`);
+        } else {
+            log.warning(`[CloudUpload] ${outcome.id} was not attempted because an earlier upload failed.`);
+            failed++;
+        }
     }
 
     log.info(`[CloudUpload] Done. Uploaded: ${uploaded} | Failed: ${failed}.`);

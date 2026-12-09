@@ -30,8 +30,10 @@
  *   CRAWL_JOB_REPORTS_DIR    — path to reports/ directory (default: reports/)
  */
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
+import { crossStoreCheck } from './operationPlan.js';
+import { writeFileAtomicSync } from './scanCommit.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
 
@@ -42,6 +44,8 @@ const STATE_FILE = process.env.CRAWL_JOB_STATE_FILE
     || resolve(PROJECT_ROOT, 'batch', 'batch-state.tsv');
 const REPORTS_DIR = process.env.CRAWL_JOB_REPORTS_DIR
     || resolve(PROJECT_ROOT, 'reports');
+const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR || resolve(process.cwd(), 'storage');
+const ARCHIVES_ROOT = resolve(STORAGE_DIR, 'archives');
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -341,7 +345,7 @@ export async function reconcileTracker(args: string[] = []): Promise<void> {
 
     const newContent = out.join('\n');
     copyFileSync(pipelineFile, `${pipelineFile}.pre-reconcile.bak`);
-    writeFileSync(pipelineFile, newContent, 'utf-8');
+    writeFileAtomicSync(pipelineFile, newContent);
     console.log(`✅ pipeline.md updated (backup: ${pipelineFile}.pre-reconcile.bak)`);
 }
 
@@ -372,6 +376,55 @@ interface VerifyReport {
  * Pendientes → Procesadas. reconcileAll() only checks and reports — it does
  * not modify any files unless fixMode is true.
  */
+/**
+ * Local archives against the backup each manifest claims. A manifest with no
+ * uploadedAt means the archive has no remote copy, which is reported rather
+ * than assumed away.
+ */
+function archiveParityCheck(): VerifyCheck {
+    if (!existsSync(ARCHIVES_ROOT)) {
+        return { name: 'Archive backup parity', status: 'warn', message: `${ARCHIVES_ROOT} not found — no archives to compare.` };
+    }
+    const local: { id: string; path?: string; sizeBytes?: number }[] = [];
+    const remote: { id: string; path?: string; sizeBytes?: number }[] = [];
+    const walk = (dir: string): void => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) { walk(full); continue; }
+            if (!entry.name.endsWith('.tar.gz')) continue;
+            const stat = statSync(full);
+            const id = full.slice(ARCHIVES_ROOT.length + 1).replace(/\\/g, '/');
+            local.push({ id, path: full, sizeBytes: stat.size });
+            const manifestPath = full.replace(/\.tar\.gz$/, '.manifest.json');
+            if (!existsSync(manifestPath)) continue;
+            try {
+                const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8')) as { uploadedAt?: string; uploadedBytes?: number };
+                if (manifest.uploadedAt) remote.push({ id, path: full, sizeBytes: manifest.uploadedBytes ?? stat.size });
+            } catch { /* a malformed manifest has no verified backup */ }
+        }
+    };
+    walk(ARCHIVES_ROOT);
+
+    const parity = crossStoreCheck(local, remote);
+    if (parity.mismatches.length === 0) {
+        return {
+            name: 'Archive backup parity',
+            status: 'pass',
+            message: `${parity.localCount} local archive(s), all backed up and matching.`,
+        };
+    }
+    const counts = parity.mismatches.reduce<Record<string, number>>((acc, m) => {
+        acc[m.reason] = (acc[m.reason] ?? 0) + 1;
+        return acc;
+    }, {});
+    const detail = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ');
+    return {
+        name: 'Archive backup parity',
+        status: 'warn',
+        message: `${parity.localCount} local archive(s), ${parity.remoteCount} backed up: ${detail}.`,
+    };
+}
+
 export async function reconcileAll(fixMode: boolean = false): Promise<VerifyReport> {
     const checks: VerifyCheck[] = [];
 
@@ -430,14 +483,14 @@ export async function reconcileAll(fixMode: boolean = false): Promise<VerifyRepo
         const msg = `${realMoves.length} entr${realMoves.length === 1 ? 'y' : 'ies'} pending reconciliation. Run 'tracker reconcile' to move them.`;
         checks.push({
             name: 'Pending reconciliation',
-            status: fixMode ? 'warn' : 'warn',
+            status: 'warn',
             message: msg,
         });
 
         // If fixMode, auto-reconcile
         if (fixMode) {
             const out = rebuildPipeline(result);
-            writeFileSync(PIPELINE_FILE, out.join('\n'), 'utf-8');
+            writeFileAtomicSync(PIPELINE_FILE, out.join('\n'));
             checks.push({
                 name: '  Auto-fix applied',
                 status: 'pass',
@@ -451,6 +504,9 @@ export async function reconcileAll(fixMode: boolean = false): Promise<VerifyRepo
             message: 'No reconciliation needed — pipeline.md is in sync.',
         });
     }
+
+    // Check 5: archives and their backups agree (W39 — crossStoreCheck).
+    checks.push(archiveParityCheck());
 
     return {
         timestamp: new Date().toISOString(),

@@ -26,6 +26,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
+import { buildPlan, executePlan } from './operationPlan.js';
 import type { ArchiveManifest } from './archive.js';
 import { validateRetentionDays } from './retention.js';
 import 'dotenv/config';
@@ -211,6 +212,35 @@ export async function cleanupArchives(
 
     console.log('└────────────────────────────────────────────────┴───────────┴──────────┴────────────┴─────────────┘\n');
 
+    // W39: the eligible list becomes one plan. Preview runs the SAME plan in
+    // preview mode, so executePlan structurally cannot call the deleting
+    // mutator when nothing should be deleted.
+    const byPath = new Map(eligible.map((c) => [c.archivePath, c]));
+    const plan = buildPlan(
+        'cleanup',
+        dryRun ? 'preview' : 'apply',
+        cutoffMs,
+        eligible.map((c) => ({
+            id: path.relative(ARCHIVES_ROOT, c.archivePath).replace(/\\/g, '/'),
+            path: c.archivePath,
+            sizeBytes: c.sizeBytes,
+        })),
+    );
+    log.info(`[Cleanup] Plan ${plan.hash.slice(0, 12)}: ${plan.items.length} archive(s) eligible in ${plan.mode} mode.`);
+
+    const report = await executePlan(plan, async (item) => {
+        const candidate = byPath.get(item.path!);
+        if (!candidate) throw new Error(`plan item ${item.id} has no candidate`);
+        fs.unlinkSync(candidate.archivePath);
+        if (fs.existsSync(candidate.manifestPath)) fs.unlinkSync(candidate.manifestPath);
+        pruneEmptyParents(path.dirname(candidate.archivePath));
+        log.info(
+            `[Cleanup] Deleted ${path.relative(process.cwd(), candidate.archivePath)} ` +
+            `(${humanSize(candidate.sizeBytes)}, ${candidate.totalRecords} records, ` +
+            `${candidate.ageInDays}d old).`
+        );
+    });
+
     if (dryRun) {
         const freedBytes = eligible.reduce((s, c) => s + c.sizeBytes, 0);
         log.info(
@@ -220,30 +250,13 @@ export async function cleanupArchives(
         return result;
     }
 
-    // Perform deletions — only ever the exact list that was previewed above.
-    for (const c of eligible) {
-        try {
-            // Delete the .tar.gz
-            fs.unlinkSync(c.archivePath);
-
-            // Delete the companion manifest
-            if (fs.existsSync(c.manifestPath)) {
-                fs.unlinkSync(c.manifestPath);
-            }
-
-            // Remove now-empty parent directories (YYYY/MM)
-            pruneEmptyParents(path.dirname(c.archivePath));
-
+    for (const outcome of report.outcomes) {
+        const candidate = byPath.get(plan.items.find((i) => i.id === outcome.id)?.path ?? '');
+        if (outcome.status === 'applied') {
             result.deletedArchives++;
-            result.freedBytes += c.sizeBytes;
-
-            log.info(
-                `[Cleanup] Deleted ${path.relative(process.cwd(), c.archivePath)} ` +
-                `(${humanSize(c.sizeBytes)}, ${c.totalRecords} records, ` +
-                `${c.ageInDays}d old).`
-            );
-        } catch (err: any) {
-            log.error(`[Cleanup] Failed to delete ${c.archivePath}: ${err.message}`);
+            result.freedBytes += candidate?.sizeBytes ?? 0;
+        } else if (outcome.status === 'failed') {
+            log.error(`[Cleanup] Failed to delete ${outcome.id}: ${outcome.error}`);
             result.errors++;
         }
     }

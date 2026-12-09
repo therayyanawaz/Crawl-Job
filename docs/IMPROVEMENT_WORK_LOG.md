@@ -442,6 +442,23 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Cloud uploads are signed correctly and the stored object is proven to be the archive sent.
 - Proven: 373 passed with PostgreSQL; SigV4 matches the AWS test vector.
 
+
+### 2026-12-09 — W39 (verified)
+
+- Cleanup and upload now select their candidates once through buildPlan() and act through executePlan(): the plan is hashed and logged, preview runs the same plan in preview mode (so the deleting mutator is structurally unreachable), and per-item outcomes replace ad-hoc counters.
+- A cleanup/deletion failure is reported per item and counted as an error instead of being swallowed mid-loop; the upload loop stops at the first unverifiable upload instead of continuing over a half-broken set.
+- reconcileAll() gained an 'Archive backup parity' check wired to crossStoreCheck(): local archives are compared with the backup each manifest claims and the result names the counts (missing_remote, missing_local, size_mismatch, hash_mismatch) instead of asserting all is well.
+- Reconcile writes are now atomic (temp file + rename) rather than a plain overwrite of pipeline.md, and a dead `fixMode ? 'warn' : 'warn'` branch was removed.
+- --dry-run still always wins over --fix; this is now proven by a test rather than by comment.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 377 passed, 0 failed, 0 skipped across 54 suites; tsc=0.
+- maintenancePlan suite (4): cleanup deletes nothing in preview and then deletes exactly the planned expired archive in apply while keeping the fresh one; source guard that cleanup and upload both build and execute a shared plan and that no second deletion loop survives; executePlan never calls the mutator in preview mode and reports every item as skipped with exit 0; and one end-to-end reconcile test that proves a dry run leaves pipeline.md byte-identical with an unchanged mtime, leaves no backup file, reports the reconciliation it withheld, reports 1 missing_remote + 1 size_mismatch on real archives, and that --fix then moves the entry into Procesadas with its report link.
+
+- Maintenance preview and execution share one hashed plan; dry runs are provably read-only.
+- Reconcile now reports archive/backup drift instead of assuming backups exist.
+- Proven: 377 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

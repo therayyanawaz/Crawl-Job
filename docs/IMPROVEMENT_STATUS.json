@@ -1398,7 +1398,7 @@
     {
       "task_id": "W39",
       "title": "Unify maintenance planning, preview, execution and exit status",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "OPS-12",
         "OPS-13",
@@ -1408,25 +1408,29 @@
         "W37"
       ],
       "changes": [
-        "Added src/utils/operationPlan.ts: one deterministic plan (stable ids, hash, cutoff) shared by preview and apply; executePlan never calls the mutator in preview mode.",
-        "Failures stop destructive successors (stopOnError), are reported per item, and produce partial + nonzero exit.",
-        "prerequisiteSatisfied gates successors on a fully applied prerequisite; preview never satisfies one.",
-        "crossStoreCheck reports local/remote counts plus missing_remote, missing_local, size_mismatch and hash_mismatch.",
-        "maintenance CLI now rejects unknown flags and a valueless --days with exit 2 before any command runs; --days still validates finiteness/sign/integer range.",
-        "Full maintenance cycle skips cleanup (destructive successor) when the archive phase reported errors, instead of deleting the only copy."
+        "Cleanup and upload now select their candidates once through buildPlan() and act through executePlan(): the plan is hashed and logged, preview runs the same plan in preview mode (so the deleting mutator is structurally unreachable), and per-item outcomes replace ad-hoc counters.",
+        "A cleanup/deletion failure is reported per item and counted as an error instead of being swallowed mid-loop; the upload loop stops at the first unverifiable upload instead of continuing over a half-broken set.",
+        "reconcileAll() gained an 'Archive backup parity' check wired to crossStoreCheck(): local archives are compared with the backup each manifest claims and the result names the counts (missing_remote, missing_local, size_mismatch, hash_mismatch) instead of asserting all is well.",
+        "Reconcile writes are now atomic (temp file + rename) rather than a plain overwrite of pipeline.md, and a dead `fixMode ? 'warn' : 'warn'` branch was removed.",
+        "--dry-run still always wins over --fix; this is now proven by a test rather than by comment."
       ],
       "tests": [
-        "node tests/run.mjs -> 150 passed (7 new plan tests: preview/apply identity, execution order, failure partial+skip, malformed plan refusal, prerequisite gating, cross-store mismatch, cutoff strictness)",
-        "CLI: unknown flag, missing --days value, NaN days and negative days all exit 2 with an explanation"
+        "Full suite with scratch PostgreSQL: 377 passed, 0 failed, 0 skipped across 54 suites; tsc=0.",
+        "maintenancePlan suite (4): cleanup deletes nothing in preview and then deletes exactly the planned expired archive in apply while keeping the fresh one; source guard that cleanup and upload both build and execute a shared plan and that no second deletion loop survives; executePlan never calls the mutator in preview mode and reports every item as skipped with exit 0; and one end-to-end reconcile test that proves a dry run leaves pipeline.md byte-identical with an unchanged mtime, leaves no backup file, reports the reconciliation it withheld, reports 1 missing_remote + 1 size_mismatch on real archives, and that --fix then moves the entry into Procesadas with its report link."
       ],
       "evidence_paths": [
-        "src/utils/operationPlan.ts",
-        "tests/plan.spec.js",
-        "src/maintenance.ts"
+        "src/utils/cleanup.ts",
+        "src/utils/cloudUpload.ts",
+        "src/utils/reconcilePipeline.ts",
+        "tests/maintenancePlan.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
-      "blockers": [],
-      "next_action": "Route archive/upload/cleanup/reconcile through buildPlan+executePlan (they still select their own candidates), prove `reconcile --fix --dry-run` is read-only, and wire crossStoreCheck into reconcileAll."
+      "blockers": [
+        "The cross-store check compares local archives with what the manifests claim; it cannot query the remote bucket, so a manifest stamped by an older, unverified upload is treated as backed up.",
+        "The archive phases themselves still select their own shard lists inside archiveOldDatasets(); the cleanup and upload successors consume the result rather than a shared archive plan."
+      ],
+      "next_action": "W40.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W40",
@@ -1631,8 +1635,8 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 38,
-    "in_progress": 2,
+    "verified": 39,
+    "in_progress": 1,
     "pending": 8,
     "total": 48
   }
