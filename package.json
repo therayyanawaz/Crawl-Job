@@ -109,7 +109,8 @@
     "testsprite": "npx @testsprite/testsprite-mcp@latest",
     "config": "node dist/config/show.js",
     "config:json": "node dist/config/show.js --json",
-    "replay-failures": "node scripts/replay-failures.mjs"
+    "replay-failures": "node scripts/replay-failures.mjs",
+    "rank-report": "node scripts/rank-report.mjs"
   },
   "keywords": [
     "crawl-job",

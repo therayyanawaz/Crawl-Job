@@ -52,6 +52,8 @@ import { loadProviders, fetchJobsForEntry, fetchEntryResult } from './providers/
 import { providerJobToRawListing } from './domain/providerRecord.js';
 import { loadPortalConfig, getFilteredCompanies } from './utils/portalConfig.js';
 import { filterJobs } from './utils/filterPipeline.js';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { rankJobs, loadWeights } from './utils/ranking.js';
 import type { Job as ProviderJob } from './providers/_types.js';
 
 import type { RawJobListing, SearchQuery, SourceResult, SourceTier } from './sources/types.js';
@@ -351,6 +353,38 @@ export async function runOrchestrator(
     let providerStored = 0;
     if (providerJobs.length > 0) {
         log.info(`[Providers] Total jobs from provider system: ${providerJobs.length}`);
+
+        // W22: order by an explainable score so the most plausible vacancies are
+        // the ones an operator sees first, and record the breakdown for audit.
+        const rankingConfig = loadPortalConfig();
+        const ranked = rankJobs(providerJobs, {
+            titles: rankingConfig.search_queries.map((q) => q.keywords),
+            locations: rankingConfig.search_queries.map((q) => q.location ?? '').filter(Boolean),
+        }, loadWeights());
+        providerJobs = ranked.map((entry) => entry.job);
+        try {
+            mkdirSync('storage', { recursive: true });
+            writeFileSync(
+                'storage/last-ranking.json',
+                JSON.stringify(ranked.slice(0, 25).map((entry) => ({
+                    url: entry.job.url,
+                    title: entry.job.title,
+                    score: entry.score,
+                    components: entry.components,
+                })), null, 2) + '\n',
+                'utf8'
+            );
+        } catch (err: any) {
+            log.debug(`[Ranking] Could not write ranking artifact: ${err?.message ?? err}`);
+        }
+        for (const entry of ranked.slice(0, 3)) {
+            log.info(
+                `[Ranking] ${entry.score.toFixed(3)} ${entry.job.title} — ` +
+                `title ${entry.components.title.toFixed(2)}, location ${entry.components.location.toFixed(2)}, ` +
+                `fresh ${entry.components.freshness.toFixed(2)}, salary ${entry.components.salary.toFixed(2)}, ` +
+                `complete ${entry.components.completeness.toFixed(2)}`
+            );
+        }
 
         // Dedup + persist through standard pipeline
         for (const job of providerJobs) {

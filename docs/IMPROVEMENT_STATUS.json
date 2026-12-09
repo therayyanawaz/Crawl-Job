@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 21,
+    "verified": 22,
     "in_progress": 3,
-    "pending": 24
+    "pending": 23
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -810,7 +810,7 @@
     {
       "task_id": "W22",
       "title": "Add measurable ranking and relevance feedback",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "CX-05",
         "S17",
@@ -819,12 +819,28 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/ranking.ts: a five-term weighted score (title, location, freshness, salary, completeness) computed only from fields the crawler actually holds, returned with every component so any score can be explained.",
+        "Deterministic ordering: score desc, URL asc, so repeated runs and reordered inputs agree.",
+        "Feedback is append-only JSONL (storage/ranking-feedback.jsonl); learnWeights() applies a shrinkage estimator so a single click cannot swing the model, and weights persist to storage/ranking-weights.json.",
+        "rankingQuality() reports precision@10 and MRR, and scripts/rank-report.mjs (npm run rank-report) prints the evidence; --learn refuses to persist weights from zero feedback.",
+        "Orchestrator ranks provider jobs before persistence, logs the top three with their component breakdown, and writes storage/last-ranking.json."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 269 passed, 0 failed, 0 skipped across 37 suites; tsc=0.",
+        "ranking suite (6): matching fresh complete job outranks stale unrelated one with all components present; two-week half-life and neutral undated score; equal scores ordered by URL regardless of input order; no feedback leaves defaults untouched and uniform feedback collapses to 0.2 each summing to 1; feedback persists, corrupt line skipped, precision@10 0.667 and MRR 0.25; weights round-trip and corrupt file falls back to defaults."
+      ],
+      "evidence_paths": [
+        "src/utils/ranking.ts",
+        "src/orchestrator.ts",
+        "scripts/rank-report.mjs",
+        "tests/ranking.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Feedback is only meaningful once real applied/rejected events exist; the report says so rather than inventing a number."
+      ],
+      "next_action": "W23."
     },
     {
       "task_id": "W23",
@@ -1375,7 +1391,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09",
+  "last_updated": "2026-12-09T10:06:36.035Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

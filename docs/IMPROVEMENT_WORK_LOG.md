@@ -255,6 +255,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Log lines are redacted at the source, not by hoping operators do it.
 - Proven: 203 passed with PostgreSQL.
 
+### 2026-12-09 — W22 (verified)
+
+- Ranking is explainable: every score has five visible components and a documented weight.
+- Deterministic ordering, so two runs never disagree on ties.
+- Measurable: precision@10 and MRR from stored feedback; no feedback means defaults, stated plainly.
+- Proven: 269 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
