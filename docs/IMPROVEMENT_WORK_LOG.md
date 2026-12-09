@@ -290,6 +290,12 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Health probes now use the configured endpoint, not a hard-coded vendor host.
 - Proven: 296 passed with PostgreSQL.
 
+### 2026-12-09 — W27 (verified)
+
+- Extraction claims are checked against the page; ungrounded records are dropped, not stored.
+- Evaluations that cite invented job-description text are refused.
+- Proven: 302 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

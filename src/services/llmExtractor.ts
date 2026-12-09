@@ -2,6 +2,7 @@ import TurndownService from 'turndown';
 import crypto from 'crypto';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { DEFAULT_RETRY_POLICY, describeHealthProbe, retryFetch } from './llmClient.js';
+import { groundExtraction } from './grounding.js';
 import { getCachedResult, setCachedResult } from '../utils/llmCache.js';
 import { getDailySpend, isBudgetExceeded, recordTokenUsage } from '../utils/costGuard.js';
 
@@ -584,9 +585,17 @@ async function _extractWithConfig(
             return [];
         }
 
-        const result = (parsed as OllamaJobRecord[]).map((j) => sanitizeJobRecord(j, pageUrl, sourceName));
-        setCachedResult(html, result, activeConfig.provider, activeConfig.modelId);
-        return result;
+        const sanitized = (parsed as OllamaJobRecord[]).map((j) => sanitizeJobRecord(j, pageUrl, sourceName));
+        // W27: a record the page cannot corroborate never reaches storage.
+        const grounded = groundExtraction(sanitized, { html, pageUrl });
+        if (grounded.rejected.length > 0) {
+            const reasons = [...new Set(grounded.rejected.map((r) => r.reason))].join('; ');
+            logExtractorWarn(
+                `Dropped ${grounded.rejected.length}/${grounded.checked} ungrounded record(s) from ${sourceName} (${reasons})`
+            );
+        }
+        setCachedResult(html, grounded.accepted, activeConfig.provider, activeConfig.modelId);
+        return grounded.accepted;
     } finally {
         llmQueueDepth--;
     }

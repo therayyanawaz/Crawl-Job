@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 26,
+    "verified": 27,
     "in_progress": 3,
-    "pending": 19
+    "pending": 18
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -983,7 +983,7 @@
     {
       "task_id": "W27",
       "title": "Ground and validate LLM extraction and evaluation",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S16",
         "S17",
@@ -992,12 +992,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/services/grounding.ts: extracted records are checked against the page that produced them (title, or the record's own link plus company) and ungrounded records are dropped with a counted reason instead of being stored.",
+        "The extraction cache now stores only grounded records.",
+        "Evaluation output is audited for quoted evidence: if every quoted passage is absent from the job description the evaluation is refused, and partial mismatches are reported with counts.",
+        "Comparison is normalized (tags, punctuation, case, spacing) so a paraphrase of formatting is not a false rejection, while word-level differences still are."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 302 passed, 0 failed, 0 skipped across 42 suites; tsc=0.",
+        "grounding suite (6): title match accepts; fabricated title rejects with its reason; punctuation/case-insensitive matching does not blur word-level differences; a record without a title is rejected; honest, mixed and fully fabricated evaluation quotes are classified correctly; source guard that extraction grounds before caching and evaluation refuses fabricated citations."
+      ],
+      "evidence_paths": [
+        "src/services/grounding.ts",
+        "src/services/llmExtractor.ts",
+        "src/services/jdEvaluator.ts",
+        "tests/grounding.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "Grounding checks presence, not correctness: a title that exists in the page but is attributed to the wrong company still passes. Currency/salary claims are not verified."
+      ],
+      "next_action": "W28."
     },
     {
       "task_id": "W28",
@@ -1450,7 +1465,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:53:51.850Z",
+  "last_updated": "2026-12-09T10:59:35.215Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

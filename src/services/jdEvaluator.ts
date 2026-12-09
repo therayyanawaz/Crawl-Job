@@ -30,6 +30,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, dirname, resolve } from 'node:path';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { executeChat } from './llmClient.js';
+import { auditEvaluationGrounding } from './grounding.js';
 import * as yaml from 'js-yaml';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
@@ -483,6 +484,17 @@ export async function evaluateJobDescription(
     // Validate
     console.log('\n🔍  Validating evaluation output...');
     validateEvaluationShape(evaluationText);
+
+    // W27: quoted evidence must exist in the job description it claims to cite.
+    const audit = auditEvaluationGrounding(evaluationText, jdText);
+    if (audit.fabricated) {
+        throw new Error(
+            `Evaluation cites ${audit.quotes} passage(s) that do not occur in the job description; refusing to report it.`
+        );
+    }
+    if (audit.unsupported.length > 0) {
+        console.warn(`⚠️  ${audit.unsupported.length}/${audit.quotes} quoted passage(s) not found in the job description.`);
+    }
 
     // Parse
     const summary = parseScoreSummary(evaluationText);
