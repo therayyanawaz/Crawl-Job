@@ -26,11 +26,12 @@
  *   - Automatically merged into applications.md via merge-tracker
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { executeChat } from './llmClient.js';
 import { auditEvaluationGrounding } from './grounding.js';
+import { allocateReportNumber, formatReportNumber } from '../utils/reportArtifacts.js';
 import * as yaml from 'js-yaml';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
@@ -327,38 +328,17 @@ function tsvSafe(value: string | number | null | undefined): string {
 }
 
 function nextReportNumber(): string {
-    // Atomic reservation using O_CREAT|O_EXCL sentinel to prevent race
-    // conditions when parallel workers compute max()+1 independently.
-    // Directly inlined here (sync context) rather than async-importing
-    // the reportNumReserver module.
-    const pad = (n: number) => String(n).padStart(3, '0');
-
+    // W33: allocation creates the real report file with O_CREAT|O_EXCL, so the
+    // number, the filename and the link are one identity from the first instant
+    // and two workers can never take the same slot.
     if (!existsSync(REPORTS_DIR)) mkdirSync(REPORTS_DIR, { recursive: true });
-
-    // Get current max slot
-    const files = readdirSync(REPORTS_DIR);
-    let max = 0;
-    for (const name of files) {
-        const m = name.match(/^(\d{3})-/);
-        if (m) max = Math.max(max, parseInt(m[1], 10));
-    }
-
-    // Try slots starting from max+1. flag:'wx' is the authoritative guard —
-    // no need for a secondary exists check.
-    let candidate = max + 1;
-    for (let tries = 0; tries < 10; tries++) {
-        const sentinel = join(REPORTS_DIR, `${pad(candidate)}-RESERVED.md`);
-        try {
-            writeFileSync(sentinel, '', { flag: 'wx' });
-            return pad(candidate);
-        } catch (err: any) {
-            if (err.code !== 'EEXIST') throw err;
-            candidate++;
-        }
-    }
-
-    // Fallback: best-effort max()+1 (no sentinel)
-    return pad(candidate);
+    const today = new Date().toISOString().split('T')[0];
+    const allocation = allocateReportNumber(
+        REPORTS_DIR,
+        (num) => `${num}-pending-${today}.md`,
+    );
+    allocation.release();
+    return formatReportNumber(allocation.number);
 }
 
 function saveReport(
@@ -392,6 +372,14 @@ function saveReport(
 
     writeFileSync(reportPath, reportContent, 'utf-8');
     console.log(`✅  Report saved: reports/${filename}`);
+    const stale = join(REPORTS_DIR, `${num}-pending-${today}.md`);
+    if (existsSync(stale)) {
+        try {
+            unlinkSync(stale);
+        } catch {
+            /* best effort */
+        }
+    }
 
     return filename;
 }

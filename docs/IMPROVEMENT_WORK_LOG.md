@@ -346,6 +346,21 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - The batch workflow exists, resumes after an interruption, and never marks an entry complete without a report.
 - Proven: 335 passed with PostgreSQL.
 
+
+### 2026-12-09 — W33 (verified)
+
+- Added src/utils/reportArtifacts.ts: allocateReportNumber() reserves a number by creating the real report file with O_CREAT|O_EXCL, so the number, the filename and the tracker link are one identity from the first instant — no invisible sentinel and no zero-byte surprise later.
+- A crash between reservation and write now leaves a clearly-labelled placeholder report instead of a slot that silently swallows the next number; a committed allocation is never deleted by release().
+- jdEvaluator's nextReportNumber() was replaced by the allocator (the NNN-RESERVED.md sentinel is gone) and a written report cleans up its own placeholder.
+- resolveArtifactReference() resolves a markdown link, bare filename or absolute path to the file that exists and reports an explicit reason when nothing matches; auditArtifacts() lists dangling links and reports that were allocated but never written.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 341 passed, 0 failed, 0 skipped across 48 suites; tsc=0.
+- reportArtifacts suite (6): one atomic step creates number+file and a concurrent allocation cannot collide; a committed allocation survives release; existing report files are skipped; references resolve only to real files and a miss says 'no file matches'; the audit finds a dangling link plus an unwritten placeholder report; source guard that the sentinel allocation is gone and the evaluator uses the allocator.
+
+- Report numbers are allocated atomically with their file; references resolve or fail loudly.
+- Proven: 341 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

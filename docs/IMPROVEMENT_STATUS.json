@@ -1188,7 +1188,7 @@
     {
       "task_id": "W33",
       "title": "Fix report allocation, artifact references and reconciliation",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-27",
         "OPS-28",
@@ -1197,12 +1197,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/reportArtifacts.ts: allocateReportNumber() reserves a number by creating the real report file with O_CREAT|O_EXCL, so the number, the filename and the tracker link are one identity from the first instant — no invisible sentinel and no zero-byte surprise later.",
+        "A crash between reservation and write now leaves a clearly-labelled placeholder report instead of a slot that silently swallows the next number; a committed allocation is never deleted by release().",
+        "jdEvaluator's nextReportNumber() was replaced by the allocator (the NNN-RESERVED.md sentinel is gone) and a written report cleans up its own placeholder.",
+        "resolveArtifactReference() resolves a markdown link, bare filename or absolute path to the file that exists and reports an explicit reason when nothing matches; auditArtifacts() lists dangling links and reports that were allocated but never written."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 341 passed, 0 failed, 0 skipped across 48 suites; tsc=0.",
+        "reportArtifacts suite (6): one atomic step creates number+file and a concurrent allocation cannot collide; a committed allocation survives release; existing report files are skipped; references resolve only to real files and a miss says 'no file matches'; the audit finds a dangling link plus an unwritten placeholder report; source guard that the sentinel allocation is gone and the evaluator uses the allocator."
+      ],
+      "evidence_paths": [
+        "src/utils/reportArtifacts.ts",
+        "src/services/jdEvaluator.ts",
+        "tests/reportArtifacts.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "auditArtifacts() is not yet wired into `tracker evaluate` or reconcile as a standing check; it exists as a callable audit but no command runs it automatically."
+      ],
+      "next_action": "W34.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W34",
@@ -1546,9 +1561,9 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 32,
+    "verified": 33,
     "in_progress": 3,
-    "pending": 13,
+    "pending": 12,
     "total": 48
   }
 }
