@@ -23,6 +23,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
+import { metricsSnapshotFile } from './statePaths.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -143,7 +144,7 @@ const RT_RING_SIZE = 100;
 
 let flushTimerId: ReturnType<typeof setInterval> | null = null;
 
-const METRICS_PATH = path.join(process.cwd(), 'storage', 'metrics-snapshot.json');
+const METRICS_PATH = metricsSnapshotFile();
 const FLUSH_INTERVAL_MS = Number(process.env.METRICS_FLUSH_INTERVAL_MS ?? 120_000); // 2 min
 
 // ─── Init / Cleanup ───────────────────────────────────────────────────────────

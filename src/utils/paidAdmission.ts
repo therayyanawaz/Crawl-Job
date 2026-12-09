@@ -12,6 +12,7 @@
  * per source and never resets spend on a provider switch.
  */
 
+import { storageRoot } from './statePaths.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
@@ -66,7 +67,7 @@ function serialized<T>(work: () => Promise<T> | T): Promise<T> {
 function statePath(): string {
     const dir = process.env.PAID_ADMISSION_STATE_DIR
         ? resolve(process.env.PAID_ADMISSION_STATE_DIR)
-        : join(process.cwd(), 'storage');
+        : storageRoot();
     return join(dir, 'paid-admission.json');
 }
 

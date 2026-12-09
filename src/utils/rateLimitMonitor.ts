@@ -10,6 +10,7 @@
  * status snapshots logged every N minutes.
  */
 
+import { storagePath } from './statePaths.js';
 import { log } from 'crawlee';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -202,7 +203,7 @@ export async function printRecommendations(): Promise<void> {
  * @param outputPath Defaults to ./storage/rate-limit-report.json
  */
 export async function exportReport(outputPath?: string): Promise<void> {
-    const filePath = outputPath ?? path.join(process.cwd(), 'storage', 'rate-limit-report.json');
+    const filePath = outputPath ?? storagePath('rate-limit-report.json');
 
     const stats = await getAllDomainStats();
     const violations = getViolationHistory();

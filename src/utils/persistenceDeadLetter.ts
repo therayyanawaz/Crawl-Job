@@ -7,6 +7,7 @@
  * work queue, not a log.
  */
 
+import { deadLetterFile } from './statePaths.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { log } from 'crawlee';
@@ -15,7 +16,7 @@ import type { StorableJob } from './jobStore.js';
 import { persistWithRetry, type PersistRetryOptions } from './resilientPersist.js';
 
 export function deadLetterPath(): string {
-    return process.env.PERSIST_DEAD_LETTER ?? path.join(process.cwd(), 'storage', 'persistence-failures.jsonl');
+    return deadLetterFile();
 }
 
 export interface DeadLetterEntry {

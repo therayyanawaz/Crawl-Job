@@ -1,3 +1,4 @@
+import { storageRoot } from '../utils/statePaths.js';
 import { z } from 'zod';
 import * as path from 'path';
 
@@ -128,7 +129,7 @@ export const envSchema = z.object({
     JSEARCH_KEY_COOLDOWN_MS: positiveInt(7 * 24 * 60 * 60 * 1000).default(3600000),
 
     CLOUD_UPLOAD_ENABLED: boolStrictTrue,
-    CRAWLEE_STORAGE_DIR: z.string().default(path.join(process.cwd(), 'storage')),
+    CRAWLEE_STORAGE_DIR: z.string().default(storageRoot()),
     S3_BUCKET: z.string().default(''),
     S3_REGION: z.string().default('ap-south-1'),
     S3_ACCESS_KEY: z.string().default(''),

@@ -33,6 +33,7 @@
 import { readFileSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { crossStoreCheck } from './operationPlan.js';
+import { archivesRoot } from './statePaths.js';
 import { writeFileAtomicSync } from './scanCommit.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
@@ -44,8 +45,7 @@ const STATE_FILE = process.env.CRAWL_JOB_STATE_FILE
     || resolve(PROJECT_ROOT, 'batch', 'batch-state.tsv');
 const REPORTS_DIR = process.env.CRAWL_JOB_REPORTS_DIR
     || resolve(PROJECT_ROOT, 'reports');
-const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR || resolve(process.cwd(), 'storage');
-const ARCHIVES_ROOT = resolve(STORAGE_DIR, 'archives');
+const ARCHIVES_ROOT = archivesRoot();
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

@@ -33,6 +33,7 @@
 import './config/env.js'; // validate configuration before any command logic
 import 'dotenv/config';
 import { archiveOldDatasets, listArchives, restoreArchive, verifyAllArchives } from './utils/archive.js';
+import { describeStateRoots, storagePath } from './utils/statePaths.js';
 import { cleanupArchives, printStorageUsage, validateRetentionDays, InvalidRetentionError } from './utils/cleanup.js';
 import { uploadAllPendingArchives } from './utils/cloudUpload.js';
 import { reverifyStaleJobs, printLivenessReport } from './utils/livenessChecker.js';
@@ -188,7 +189,7 @@ async function main(): Promise<void> {
         // ── archive:restore ─────────────────────────────────────────────────
         case '--archive-restore':
         case 'archive:restore': {
-            const target = valueOfFlag('--to') ?? path.join(process.cwd(), 'storage', 'datasets', 'default');
+            const target = valueOfFlag('--to') ?? storagePath('datasets', 'default');
             const archivePath = args.find((a) => a && !a.startsWith('--') && a !== target && a.endsWith('.tar.gz'));
             if (!archivePath) {
                 log.error('[Maintenance] archive:restore needs the path of a .tar.gz archive (and optionally --to <dir>)');
@@ -212,6 +213,12 @@ async function main(): Promise<void> {
         // ── status ──────────────────────────────────────────────────────────
         case '--status':
         case 'status': {
+            // W41: one place that says where every piece of state lives, so a
+            // half-moved storage root is visible instead of inferred.
+            console.log('\n\x1b[1m═══ State roots ═══\x1b[0m');
+            for (const root of describeStateRoots()) {
+                console.log(`  ${root.name.padEnd(18)} ${root.path}`);
+            }
             printStorageUsage();
             listArchives();
             break;

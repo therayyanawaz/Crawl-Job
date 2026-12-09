@@ -15,11 +15,12 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { jsonLogFile, logFile } from './statePaths.js';
 
-const LOG_FILE = path.resolve(process.cwd(), 'log.txt');
+const LOG_FILE = logFile();
 const MAX_LOG_SIZE = 25 * 1024 * 1024; // 25 MB
 const TARGET_SIZE = 20 * 1024 * 1024;  // Bring down to 20 MB when limit hit
-const JSON_LOG_FILE = path.resolve(process.cwd(), 'log.json');
+const JSON_LOG_FILE = jsonLogFile();
 
 let writeStream: fs.WriteStream | null = null;
 let originalStdoutWrite: typeof process.stdout.write | null = null;

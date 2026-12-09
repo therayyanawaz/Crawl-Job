@@ -23,6 +23,7 @@
  *   npm run cleanup:preview   # dry-run, no deletions
  */
 
+import { storageRoot } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
@@ -35,7 +36,7 @@ export { InvalidRetentionError, validateRetentionDays } from './retention.js';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
-const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR ?? path.join(process.cwd(), 'storage');
+const STORAGE_DIR = storageRoot();
 const ARCHIVES_ROOT = path.join(STORAGE_DIR, 'archives');
 
 // ─── Types ────────────────────────────────────────────────────────────────────

@@ -23,6 +23,9 @@
  * await sendAlert('critical', 'Crawler stopped producing jobs', { domain: 'linkedin.com' });
  */
 
+import { alertJournalFile } from './statePaths.js';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as https from 'https';
 import * as http from 'http';
 import * as childProc from 'child_process';
@@ -250,11 +253,66 @@ export async function sendAlert(
     else log.info(formatted);
 
     // Send to all channels concurrently
-    await Promise.allSettled([
+    const channelNames = ['slack', 'webhook', 'email'] as const;
+    const settled = await Promise.allSettled([
         sendSlack(severity, safeMessage, safeContext),
         sendWebhook(severity, safeMessage, safeContext),
         sendEmail(severity, safeMessage, safeContext),
     ]);
+    const channels: Record<string, string> = {};
+    settled.forEach((result, i) => {
+        channels[channelNames[i]] = result.status === 'fulfilled'
+            ? 'ok'
+            : `failed: ${redactText(String((result.reason as Error)?.message ?? result.reason)).slice(0, 160)}`;
+        if (result.status === 'rejected') {
+            log.warning(`[Alerts] ${channelNames[i]} delivery failed: ${channels[channelNames[i]]}`);
+        }
+    });
+
+    // W41: a channel that failed must not erase the fact that an alert was
+    // raised. Every alert is appended to a durable journal.
+    appendAlertJournal({
+        at: new Date().toISOString(),
+        severity,
+        message: safeMessage,
+        context: safeContext,
+        channels,
+    });
+}
+
+/** One JSON object per line, fsync-free but flushed per write; failures are logged, never thrown. */
+function appendAlertJournal(entry: Record<string, unknown>): void {
+    try {
+        const file = alertJournalFile();
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, JSON.stringify(entry) + '\n', 'utf-8');
+    } catch (err: any) {
+        log.warning(`[Alerts] Could not write the alert journal: ${err.message}`);
+    }
+}
+
+/** Reads the alert journal back, oldest first. Malformed lines are counted, not silently dropped. */
+export function readAlertJournal(file: string = alertJournalFile()): {
+    entries: Array<Record<string, unknown>>;
+    malformed: number;
+} {
+    let raw: string;
+    try {
+        raw = fs.readFileSync(file, 'utf-8');
+    } catch {
+        return { entries: [], malformed: 0 };
+    }
+    const entries: Array<Record<string, unknown>> = [];
+    let malformed = 0;
+    for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+            entries.push(JSON.parse(line) as Record<string, unknown>);
+        } catch {
+            malformed++;
+        }
+    }
+    return { entries, malformed };
 }
 
 /**

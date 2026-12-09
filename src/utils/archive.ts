@@ -45,6 +45,7 @@
  *   npx ts-node src/maintenance.ts --archive 7
  */
 
+import { storageRoot } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
@@ -59,7 +60,7 @@ import 'dotenv/config';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
-const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR ?? path.join(process.cwd(), 'storage');
+const STORAGE_DIR = storageRoot();
 const DATASET_DIR = path.join(STORAGE_DIR, 'datasets', 'default');
 const ARCHIVES_ROOT = path.join(STORAGE_DIR, 'archives');
 

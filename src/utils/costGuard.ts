@@ -11,6 +11,7 @@
  * usage is recorded afterwards. An unreadable ledger fails closed.
  */
 
+import { costLedgerFile } from './statePaths.js';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import path from 'path';
 
@@ -53,7 +54,7 @@ export interface AdmissionDecision {
 }
 
 function ledgerPath(): string {
-    return process.env.COST_LEDGER_PATH || path.join(process.cwd(), 'storage', 'cost-ledger.json');
+    return costLedgerFile();
 }
 
 export function costPerToken(provider: string): number {

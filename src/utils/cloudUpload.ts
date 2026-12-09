@@ -34,6 +34,7 @@
  *   await uploadAllPendingArchives();
  */
 
+import { storageRoot } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as https from 'https';
@@ -52,7 +53,7 @@ const ACCESS_KEY = process.env.S3_ACCESS_KEY ?? '';
 const SECRET_KEY = process.env.S3_SECRET_KEY ?? '';
 const ENDPOINT = process.env.S3_ENDPOINT ?? ''; // blank = AWS S3
 
-const STORAGE_DIR = process.env.CRAWLEE_STORAGE_DIR ?? path.join(process.cwd(), 'storage');
+const STORAGE_DIR = storageRoot();
 const ARCHIVES_ROOT = path.join(STORAGE_DIR, 'archives');
 
 // ─── SigV4 Implementation ─────────────────────────────────────────────────────

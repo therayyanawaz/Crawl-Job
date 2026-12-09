@@ -40,6 +40,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
+import { storageRoot } from './statePaths.js';
 import type { Identity } from '../domain/identity.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -58,7 +59,7 @@ interface StoreFile {
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
-const STORE_DIR = path.join(process.cwd(), 'storage');
+const STORE_DIR = storageRoot();
 const STORE_PATH = path.join(STORE_DIR, 'dedup-store.json');
 const RETENTION_DAYS = Number(process.env.DEDUP_RETENTION_DAYS ?? 30);
 

@@ -15,8 +15,9 @@
 import crypto from 'crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs';
 import path from 'path';
+import { llmCacheDir } from './statePaths.js';
 
-const CACHE_DIR = path.join(process.cwd(), 'storage', 'llm-cache');
+const CACHE_DIR = llmCacheDir();
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24;
 const MAX_ENTRIES = Number(process.env.LLM_CACHE_MAX_ENTRIES ?? 2000);
 export const CACHE_SCHEMA_VERSION = 2;

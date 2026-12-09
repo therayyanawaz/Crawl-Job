@@ -19,6 +19,7 @@
 
 import { log } from 'crawlee';
 import { currentOrStoredSnapshot, MetricsSnapshot } from './metrics.js';
+import { healthReportFile } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -398,7 +399,7 @@ export function logHealthReport(): HealthReport {
  * Writes the health report to ./storage/health-report.json for external inspection.
  */
 export function writeHealthReport(report: HealthReport): void {
-    const filePath = path.join(process.cwd(), 'storage', 'health-report.json');
+    const filePath = healthReportFile();
     try {
         fs.mkdirSync(path.dirname(filePath), { recursive: true });
         fs.writeFileSync(filePath, JSON.stringify(report, null, 2), 'utf-8');

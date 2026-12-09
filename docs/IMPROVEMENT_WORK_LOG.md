@@ -480,6 +480,25 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Fixed: 100% success rate with no data, dedup ratio that could exceed 100%, bogus uptime, non-atomic flush, 'last checked' stamped with the current time.
 - Proven: 383 passed with PostgreSQL.
 
+
+### 2026-12-09 — W41 (verified)
+
+- Added src/utils/statePaths.ts: the single place that resolves project root, storage root, archives, reports, batch, pipeline, dedup store, LLM cache, metrics snapshot, health report, dead letter, cost ledger, alert journal and log paths.
+- Fixed the split state root: metrics, health report, dedup store, LLM cache, dead-letter file, cost ledger, paid-admission state, rate-limit report and the monitor's health read all computed `<cwd>/storage` independently, so setting CRAWLEE_STORAGE_DIR moved the archives but left the rest behind. Every one of them now resolves through the shared resolver, and envSchema's default uses the same function.
+- `maintenance --status` now prints the resolved state roots, so a half-moved deployment is visible instead of guessed at.
+- Alerts are journalled durably (storage/alerts.jsonl): every alert is appended with its severity, redacted message, context and per-channel delivery outcome, so an alert is still recorded when Slack, webhook or email delivery fails. A per-channel delivery failure is now warned about instead of being swallowed by Promise.allSettled.
+- readAlertJournal() reads the journal back and counts malformed lines instead of discarding them silently.
+- Log file and JSON log locations are named in the resolver (still beside the code as documented) so there is one list of everything this project writes.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 387 passed, 0 failed, 0 skipped across 56 suites; tsc=0.
+- statePaths suite (4): CRAWLEE_STORAGE_DIR moves every state path (metrics, health, dead letter, cost ledger, alert journal, archives, dedup store, LLM cache) while reports and pipeline stay under the project root; a source guard that no module other than the resolver hard-codes `process.cwd(), 'storage'`; a fresh child process finds the metrics snapshot in the configured storage root rather than the cwd; and an alert with no channel configured is still journalled with severity, message and per-channel results, and a corrupted line is reported rather than hidden.
+- `node dist/maintenance.js --status` prints all fourteen resolved roots.
+
+- Every piece of state now resolves through one function, so a moved storage root no longer splits the system.
+- Alerts leave a durable trail with per-channel delivery outcomes.
+- Proven: 387 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

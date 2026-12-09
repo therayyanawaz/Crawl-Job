@@ -9,6 +9,7 @@
  *   npm run monitor:report:json   # Export as JSON to storage/
  */
 
+import { healthReportFile } from './statePaths.js';
 import { currentOrStoredSnapshot, type MetricsSnapshot } from './metrics.js';
 import { getHealthStatus, type HealthReport, type HealthSeverity } from './healthCheck.js';
 import { getDedupStats } from './dedup.js';
@@ -121,7 +122,7 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
     let livenessCheckedAt: string | null = null;
     let staleJobs = 0;
     try {
-        const healthPath = join(process.cwd(), 'storage', 'health-report.json');
+        const healthPath = healthReportFile();
         if (existsSync(healthPath)) {
             const raw = readFileSync(healthPath, 'utf-8');
             const parsed = JSON.parse(raw);
