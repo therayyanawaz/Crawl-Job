@@ -23,6 +23,7 @@
 import { log } from 'crawlee';
 import * as cheerio from 'cheerio';
 import type { RawJobListing, SearchQuery, SourceResult } from './types.js';
+import { jobPostingToRawListing, findJobPostings } from './jsonLd.js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -110,32 +111,24 @@ function parseGoogleJobsHtml(html: string): RawJobListing[] {
     const jobs: RawJobListing[] = [];
     const $ = cheerio.load(html);
 
-    // Method 1: JSON-LD script tags (Most reliable)
+    // Method 1: JSON-LD script tags (most reliable). One shared parser handles
+    // arrays, @graph and nested graphs; `directApply` is a boolean and is never
+    // used as a URL.
     $('script[type="application/ld+json"]').each((_, el) => {
-        try {
-            const content = $(el).html() ?? '';
-            if (!content.includes('"JobPosting"')) return;
+        const content = $(el).html() ?? '';
+        if (!content.includes('JobPosting')) return;
 
-            const data = JSON.parse(content);
-            const items = Array.isArray(data) ? data : (data?.['@graph'] ?? [data]);
-            for (const item of items) {
-                if (item?.['@type'] === 'JobPosting' && item.title) {
-                    jobs.push({
-                        title: item.title,
-                        company: item.hiringOrganization?.name ?? 'Unknown',
-                        location: item.jobLocation?.address?.addressLocality ??
-                            item.jobLocation?.name ?? undefined,
-                        description: (item.description ?? '').replace(/<[^>]*>/g, ' ').trim(),
-                        url: item.url ?? item.directApply ?? '',
-                        salary: item.baseSalary?.value?.value ??
-                            item.estimatedSalary?.[0]?.value ?? undefined,
-                        jobType: item.employmentType ?? undefined,
-                        postedDate: item.datePosted ?? undefined,
-                        source: SOURCE_NAME,
-                    });
-                }
-            }
-        } catch { /* skip */ }
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(content);
+        } catch {
+            return;
+        }
+
+        for (const node of findJobPostings(parsed)) {
+            const listing = jobPostingToRawListing(node, { source: SOURCE_NAME });
+            if (listing) jobs.push(listing);
+        }
     });
 
     // Method 2: Modern HTL Job Cards (li items with specific data attributes)

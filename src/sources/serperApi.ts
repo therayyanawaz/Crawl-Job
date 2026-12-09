@@ -8,6 +8,8 @@
 
 import { log } from 'crawlee';
 import type { RawJobListing, SearchQuery, SourceResult } from './types.js';
+import { reservePaidRequest } from '../utils/paidAdmission.js';
+import { hydrateSerpCandidates } from './serpHydration.js';
 
 const SOURCE_NAME = 'serper_api';
 const MAX_RESULTS_FALLBACK = 50;
@@ -62,6 +64,20 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
             durationMs: Date.now() - start,
             error: 'misconfigured: SERPER_API_KEY not set',
             status: 'misconfigured',
+        };
+    }
+
+    // A paid request is reserved before it is sent, and a denial means no HTTP at all.
+    const admission = await reservePaidRequest('serper');
+    if (!admission.ok) {
+        log.warning(`[SerperAPI] Request denied by paid admission (${admission.code}): ${admission.message}`);
+        return {
+            source: SOURCE_NAME,
+            tier: 'TIER_1',
+            jobs: [],
+            durationMs: Date.now() - start,
+            error: `${admission.code}: ${admission.message}`,
+            status: admission.code === 'budget_exceeded' ? 'rate_limited' : 'misconfigured',
         };
     }
 
@@ -139,11 +155,16 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
             }
         }
 
-        const jobs = allJobs.slice(0, maxResults);
-        const complete = jobs.filter((job) => job.description.trim().length > 0);
+        const candidates = allJobs.slice(0, maxResults);
+
+        // A SERP hit is a lead. Fetch a bounded number of the pages and keep the
+        // ones that publish real JobPosting data; the rest stay incomplete.
+        const hydration = await hydrateSerpCandidates(candidates, { max: 10, concurrency: 3 });
+        const jobs = hydration.hydrated.slice(0, maxResults);
+
         log.info(
-            `[SerperAPI] ${jobs.length} candidate(s), ${complete.length} hydrated, ` +
-            `${candidatesSkipped} generic page(s) skipped`
+            `[SerperAPI] ${candidates.length} candidate(s), ${jobs.length} hydrated, ` +
+            `${hydration.failed.length} unhydrated, ${candidatesSkipped} generic page(s) skipped`
         );
 
         return {
@@ -151,10 +172,11 @@ export async function fetchSerperJobs(query: SearchQuery): Promise<SourceResult>
             tier: 'TIER_1',
             jobs,
             durationMs: Date.now() - start,
-            status: jobs.length === 0 ? 'completed_empty' : 'partial',
+            status:
+                jobs.length === 0 ? 'completed_empty' : hydration.failed.length > 0 ? 'partial' : 'completed',
             error:
-                jobs.length > 0 && complete.length === 0
-                    ? 'serp candidates need job-detail hydration before they can be stored'
+                hydration.failed.length > 0
+                    ? `${hydration.failed.length} candidate(s) could not be hydrated (no structured job data or page load failed)`
                     : undefined,
         };
 

@@ -18,6 +18,7 @@
 
 import { log } from 'crawlee';
 import type { RawJobListing, SearchQuery, SourceResult } from './types.js';
+import { reservePaidRequest } from '../utils/paidAdmission.js';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -141,6 +142,17 @@ async function callJSearchApi(
         if (!apiKey) {
             log.warning('[JSearch] No usable API key (all cooling down) — not sending a request.');
             return { data: null, status: 'rate_limited', error: lastError };
+        }
+
+        // Each attempt is a billed request, so it is reserved before it is sent.
+        const admission = await reservePaidRequest('jsearch');
+        if (!admission.ok) {
+            log.warning(`[JSearch] Request denied by paid admission (${admission.code}): ${admission.message}`);
+            return {
+                data: null,
+                status: admission.code === 'budget_exceeded' ? 'rate_limited' : 'misconfigured',
+                error: `${admission.code}: ${admission.message}`,
+            };
         }
 
         try {

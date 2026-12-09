@@ -124,7 +124,7 @@ tests.push({
 });
 
 tests.push({
-    name: "a SERP result is a lead without company or description, and the status is partial",
+    name: "a SERP hit is a lead: generic pages are dropped and only hydrated pages become jobs",
     run: async () => {
         const previousKey = process.env.SERPER_API_KEY;
         const realFetch = globalThis.fetch;
@@ -132,26 +132,42 @@ tests.push({
 
         try {
             const { fetchSerperJobs } = await import("../dist/sources/serperApi.js");
-            globalThis.fetch = async () =>
-                new Response(
-                    JSON.stringify({
-                        organic: [
-                            {
-                                title: "Backend Engineer at Acme",
-                                link: "https://acme.com/careers/backend-engineer-1234",
-                                snippet: "Apply now"
-                            },
-                            { title: "Top 10 job boards", link: "https://acme.com/careers", snippet: "Hub" }
-                        ]
-                    }),
-                    { status: 200, headers: { "content-type": "application/json" } }
-                );
+            const page = `<html><head><script type="application/ld+json">${JSON.stringify({
+                "@type": "JobPosting",
+                title: "Backend Engineer",
+                url: "https://acme.com/careers/backend-engineer-1234",
+                description: "x".repeat(200),
+                hiringOrganization: { name: "Acme" },
+                jobLocation: { address: { addressLocality: "Bengaluru", addressCountry: "IN" } }
+            })}</script></head></html>`;
+
+            globalThis.fetch = async (input) => {
+                const url = String(input);
+                if (url.includes("google.serper.dev")) {
+                    return new Response(
+                        JSON.stringify({
+                            organic: [
+                                {
+                                    title: "Backend Engineer at Acme",
+                                    link: "https://acme.com/careers/backend-engineer-1234",
+                                    snippet: "Apply now"
+                                },
+                                { title: "Top 10 job boards", link: "https://acme.com/careers", snippet: "Hub" }
+                            ]
+                        }),
+                        { status: 200, headers: { "content-type": "application/json" } }
+                    );
+                }
+
+                return new Response(page, { status: 200, headers: { "content-type": "text/html" } });
+            };
 
             const result = await fetchSerperJobs({ keywords: "backend engineer", location: "India" });
-            if (result.status !== "partial") throw new Error(`status: ${result.status}`);
-            if (result.jobs.length !== 1) throw new Error(`expected 1 lead, got ${result.jobs.length}`);
-            if (result.jobs[0].description !== "") throw new Error("a snippet became a description");
-            if (result.jobs[0].company !== "") throw new Error("a company was invented");
+            if (result.status !== "completed") throw new Error(`status: ${result.status}`);
+            if (result.jobs.length !== 1) throw new Error(`expected 1 hydrated job, got ${result.jobs.length}`);
+            if (result.jobs[0].company !== "Acme") throw new Error("the page company was not read");
+            if (result.jobs[0].description === "Apply now") throw new Error("a snippet became a description");
+            if (!result.jobs[0].description.startsWith("xxx")) throw new Error("the page description was not read");
         } finally {
             globalThis.fetch = realFetch;
             if (previousKey === undefined) delete process.env.SERPER_API_KEY;

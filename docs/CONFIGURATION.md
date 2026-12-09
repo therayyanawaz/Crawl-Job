@@ -143,3 +143,29 @@ ENABLE_DOMAIN_RATE_LIMITING=true
 ```
 
 If you are not using PostgreSQL immediately, the crawler can still run with local dataset storage, but DB-backed querying and persistence benefits are lost.
+
+## Paid search admission (W19/W29)
+
+Serper and JSearch are paid sources. A request is reserved in
+`storage/paid-admission.json` before it is sent, and it stays charged for the
+day, including failed or uncertain attempts. Admission fails closed.
+
+| Variable | Meaning |
+| --- | --- |
+| `PAID_SEARCH_DAILY_REQUEST_BUDGET` | Maximum paid search requests per day, all paid sources together. Unset: no request cap. |
+| `PAID_SEARCH_DAILY_COST_USD` | Maximum estimated paid search cost per day. Unset: no cost cap. |
+| `SERPER_COST_PER_REQUEST_USD` | Price of one Serper request. Unset: the cost stays unknown. |
+| `JSEARCH_COST_PER_REQUEST_USD` | Price of one JSearch request. Unset: the cost stays unknown. |
+| `PAID_ADMISSION_STATE_DIR` | Directory for the ledger. Default: `storage/`. |
+
+An invalid budget value, a corrupt ledger or a spent cap denies the request and
+the source reports why. Spend is kept per date and per source, so one provider
+can never overwrite another provider's total.
+
+## Candidate policy (W21)
+
+`config/profile.yml` is the only source of the candidate's salary target, role
+priorities and availability dates. `config/profile.example.yml` is never used as
+a fallback. Invalid values are dropped with a warning. A salary below the target
+is rejected only when the currency is the same and the figure is annualised; an
+unknown salary is not a rejection.
