@@ -459,6 +459,27 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Reconcile now reports archive/backup drift instead of assuming backups exist.
 - Proven: 377 passed with PostgreSQL.
 
+
+### 2026-12-09 — W40 (verified)
+
+- Metrics no longer claim success they cannot know: successRatePct is null (unknown) when no request has completed instead of defaulting to 100%, and requestsInFlight is reported separately so in-flight work is not counted as a failure or a success.
+- Corrected the dedup ratio: it was deduplicated/extracted, which could exceed 100% and used the wrong denominator. It is now deduplicated/(extracted+deduplicated), and null until a record has been seen.
+- uptimeSeconds and crawlStartedAt are null unless a crawl is running in the process that asks, instead of reporting a bogus multi-decade uptime when initMetrics() has not run.
+- Every snapshot carries source ('live' | 'file' | 'none') and a statement saying what the figures cover; the summary log line prints 'unknown' rather than a fabricated percentage.
+- The metrics flush is atomic (temp file + rename) so an interrupted write cannot leave a truncated snapshot that external checks would read as a measurement.
+- Added loadMetricsSnapshot()/currentOrStoredSnapshot(): a separate process (monitor, report) now reports the crawl that actually happened, with the age of the data, instead of an empty in-process crawl. Derived percentages are recomputed from the raw counters rather than trusted from the file.
+- Health gained a metrics_data check: with no live metrics and no snapshot the report is degraded and says 'health is unknown' instead of healthy. Health, alerts and the monitor all print 'unknown' instead of null for success rate and dedup ratio.
+- The monitor no longer stamps liveness 'last checked' with the current time: it reports the time the health report recorded, or the file's mtime, or null.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 383 passed, 0 failed, 0 skipped across 55 suites; tsc=0.
+- metricsHonesty suite (6): an unmeasured run reports null success rate, null dedup ratio, null uptime and says so, and a missing snapshot yields no measurement; live counters keep 2 in-flight requests out of a 50% success rate; the dedup ratio is 1 of 4 candidates (25%); a stored snapshot is re-derived from its counters (a stored 100% over 6/10 becomes 60%, dedup 100% becomes 50%), reports source 'file', no live uptime, and is rejected when it is invalid JSON or not a snapshot at all; health with no data at all is not healthy and its summary states no success rate; source guard that the monitor reads the stored snapshot and does not stamp liveness with the current time.
+- The existing metricsPipeline suite was corrected where it had encoded the old, wrong dedup definition.
+
+- Metrics and health report unknown as unknown, and the monitor reports the real stored crawl.
+- Fixed: 100% success rate with no data, dedup ratio that could exceed 100%, bogus uptime, non-atomic flush, 'last checked' stamped with the current time.
+- Proven: 383 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

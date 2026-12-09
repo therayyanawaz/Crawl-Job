@@ -271,10 +271,10 @@ export async function alertOnHealthReport(report: HealthReport): Promise<void> {
 
     const ctx: AlertContext = {
         jobsExtracted: report.snapshot.jobsExtracted,
-        successRate: `${report.snapshot.successRatePct}%`,
+        successRate: report.snapshot.successRatePct === null ? 'unknown (no completed request)' : `${report.snapshot.successRatePct}%`,
         rateLimitHits: report.snapshot.rateLimitHits,
         memoryMb: report.snapshot.currentMemoryMb,
-        uptimeSec: report.snapshot.uptimeSeconds,
+        uptimeSec: report.snapshot.uptimeSeconds ?? 'unknown (no crawl in this process)',
     };
 
     await sendAlert(alertSeverity, report.summary, ctx);

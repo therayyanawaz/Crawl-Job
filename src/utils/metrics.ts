@@ -26,7 +26,17 @@ import { log } from 'crawlee';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** Where a snapshot came from: this process, the last flush, or nowhere. */
+export type MetricsSource = 'live' | 'file' | 'none';
+
 export interface MetricsSnapshot {
+    /**
+     * 'live'  — counters from this process (a crawl is running here).
+     * 'file'  — the last flushed snapshot on disk (a crawl ran earlier).
+     * 'none'  — nothing has ever been measured; every figure below is unknown.
+     */
+    source: MetricsSource;
+
     /** ISO timestamp of when this snapshot was taken. */
     snapshotAt: string;
 
@@ -36,11 +46,17 @@ export interface MetricsSnapshot {
     /** Requests that completed without an unhandled exception. */
     requestsSucceeded: number;
 
+    /** Requests accepted but neither finished nor failed yet. */
+    requestsInFlight: number;
+
     /** Requests that hit failedRequestHandler (all retries exhausted). */
     requestsFailed: number;
 
-    /** Success rate 0–100. */
-    successRatePct: number;
+    /**
+     * Success rate 0–100 over COMPLETED requests, or null when nothing has
+     * completed. A crawl that has done nothing is not 100% successful.
+     */
+    successRatePct: number | null;
 
     /** Total validated job records extracted and evaluated by dedup. */
     jobsExtracted: number;
@@ -57,8 +73,11 @@ export interface MetricsSnapshot {
     /** Extraction throughput over total uptime. */
     jobsPerMinute: number;
 
-    /** Percent of extracted jobs skipped by dedup (0–100). */
-    dedupRatioPct: number;
+    /**
+     * Percent of candidate records that dedup rejected: deduplicated /
+     * (extracted + deduplicated). Null until at least one record is seen.
+     */
+    dedupRatioPct: number | null;
 
     /** HTTP 429 or 403 events recorded across all domains. */
     rateLimitHits: number;
@@ -81,11 +100,17 @@ export interface MetricsSnapshot {
     /** Current process RSS memory in MB. */
     currentMemoryMb: number;
 
-    /** Unix epoch when the crawl started. */
-    crawlStartedAt: number;
+    /** Unix epoch when the crawl started, or null when no crawl ran here. */
+    crawlStartedAt: number | null;
 
-    /** Elapsed time in seconds since start. */
-    uptimeSeconds: number;
+    /** Elapsed time in seconds since start, or null when no crawl ran here. */
+    uptimeSeconds: number | null;
+
+    /** When the snapshot was written to disk (ISO), or null for live/none. */
+    flushedAt: string | null;
+
+    /** One sentence stating what these numbers do and do not cover. */
+    statement: string;
 
     /** Last time a job was successfully extracted (Unix epoch ms), or 0. */
     lastJobExtractedAt: number;
@@ -93,6 +118,9 @@ export interface MetricsSnapshot {
 
 // ─── Internal State ───────────────────────────────────────────────────────────
 
+/** True once initMetrics() has run in this process. */
+let metricsLive = false;
+let lastFlushedAt: string | null = null;
 let crawlStartedAt = 0;
 let requestsStarted = 0;
 let requestsSucceeded = 0;
@@ -122,6 +150,8 @@ const FLUSH_INTERVAL_MS = Number(process.env.METRICS_FLUSH_INTERVAL_MS ?? 120_00
 
 /** Call once at the very start of runCrawler(). */
 export function initMetrics(): void {
+    metricsLive = true;
+    lastFlushedAt = null;
     crawlStartedAt = Date.now();
     requestsStarted = 0;
     requestsSucceeded = 0;
@@ -150,6 +180,7 @@ export function closeMetrics(): void {
         flushTimerId = null;
     }
     flushMetrics();
+    metricsLive = false;
     log.info('[Metrics] Final snapshot written.');
 }
 
@@ -231,10 +262,11 @@ export function getMetricsSnapshot(): MetricsSnapshot {
     const cutoff = now - 60_000;
     while (rpmWindow.length > 0 && rpmWindow[0] < cutoff) rpmWindow.shift();
 
-    const total = requestsSucceeded + requestsFailed;
-    const successRatePct = total > 0
-        ? Math.round((requestsSucceeded / total) * 100)
-        : 100;
+    const completed = requestsSucceeded + requestsFailed;
+    // No completed request means the rate is unknown, not perfect.
+    const successRatePct = completed > 0
+        ? Math.round((requestsSucceeded / completed) * 100)
+        : null;
 
     const avgResponseTimeMs = responseTimes.length > 0
         ? Math.round(responseTimes.reduce((a, b) => a + b, 0) / responseTimes.length)
@@ -248,17 +280,26 @@ export function getMetricsSnapshot(): MetricsSnapshot {
         : 0;
 
     const currentMemoryMb = Math.round(process.memoryUsage().rss / 1_048_576);
-    const uptimeMinutes = Math.max(1 / 60, (now - crawlStartedAt) / 60_000);
-    const dedupRatioPct = jobsExtracted > 0
-        ? Math.round((jobsDeduplicated / jobsExtracted) * 1000) / 10
-        : 0;
-    const jobsPerMinute = Math.round((jobsExtracted / uptimeMinutes) * 10) / 10;
+    const startedAt = metricsLive && crawlStartedAt > 0 ? crawlStartedAt : null;
+    const uptimeSeconds = startedAt === null ? null : Math.round((now - startedAt) / 1000);
+    const uptimeMinutes = startedAt === null ? null : Math.max(1 / 60, (now - startedAt) / 60_000);
+    const candidates = jobsExtracted + jobsDeduplicated;
+    const dedupRatioPct = candidates > 0
+        ? Math.round((jobsDeduplicated / candidates) * 1000) / 10
+        : null;
+    const jobsPerMinute = uptimeMinutes === null
+        ? 0
+        : Math.round((jobsExtracted / uptimeMinutes) * 10) / 10;
+    const inFlight = Math.max(0, requestsStarted - requestsSucceeded - requestsFailed);
+    const source: MetricsSource = metricsLive ? 'live' : 'none';
 
     return {
+        source,
         snapshotAt: new Date().toISOString(),
         requestsStarted,
         requestsSucceeded,
         requestsFailed,
+        requestsInFlight: inFlight,
         successRatePct,
         jobsExtracted,
         jobsDeduplicated,
@@ -273,9 +314,11 @@ export function getMetricsSnapshot(): MetricsSnapshot {
         p95ResponseTimeMs,
         peakMemoryMb: Math.round(peakMemoryMb),
         currentMemoryMb,
-        crawlStartedAt,
-        uptimeSeconds: Math.round((now - crawlStartedAt) / 1000),
+        crawlStartedAt: startedAt,
+        uptimeSeconds,
+        flushedAt: lastFlushedAt,
         lastJobExtractedAt: lastJobAt,
+        statement: statementFor(source, completed, inFlight, null),
     };
 }
 
@@ -285,10 +328,121 @@ function flushMetrics(): void {
     const snap = getMetricsSnapshot();
     try {
         fs.mkdirSync(path.dirname(METRICS_PATH), { recursive: true });
-        fs.writeFileSync(METRICS_PATH, JSON.stringify(snap, null, 2), 'utf-8');
+        // Atomic: an interrupted flush must not leave a truncated snapshot that
+        // external checks would read as a measurement.
+        const tmp = `${METRICS_PATH}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify({ ...snap, flushedAt: snap.snapshotAt }, null, 2), 'utf-8');
+        fs.renameSync(tmp, METRICS_PATH);
+        lastFlushedAt = snap.snapshotAt;
     } catch (err: any) {
         log.error(`[Metrics] Flush failed: ${err.message}`);
     }
+}
+
+/** One sentence that says what the numbers cover — never more than that. */
+function statementFor(
+    source: MetricsSource,
+    completed: number,
+    inFlight: number,
+    ageMinutes: number | null,
+): string {
+    if (source === 'none') {
+        return 'No crawl has run in this process and no snapshot has been written yet: every figure below is unknown, not zero.';
+    }
+    const age = ageMinutes === null
+        ? 'live counters from this process'
+        : `the last flushed snapshot, ${ageMinutes} min old`;
+    const scope = completed === 0
+        ? 'no request has completed, so the success rate is unknown'
+        : `success rate covers ${completed} completed request(s)`;
+    return `Figures come from ${age}; ${scope}${inFlight > 0 ? `, ${inFlight} in flight` : ''}.`;
+}
+
+// ─── Reading the stored snapshot ──────────────────────────────────────────────
+
+/**
+ * The last flushed snapshot, marked 'file' and timestamped honestly.
+ * Used by commands that run in their own process (monitor, report) so they
+ * report the crawl that actually happened instead of an empty live process.
+ */
+export function loadMetricsSnapshot(filePath: string = METRICS_PATH): MetricsSnapshot | null {
+    let raw: string;
+    try {
+        raw = fs.readFileSync(filePath, 'utf-8');
+    } catch {
+        return null;
+    }
+    let parsed: Partial<MetricsSnapshot>;
+    try {
+        parsed = JSON.parse(raw) as Partial<MetricsSnapshot>;
+    } catch {
+        log.error(`[Metrics] ${filePath} is not valid JSON — it is not a measurement and will be ignored.`);
+        return null;
+    }
+    if (typeof parsed.snapshotAt !== 'string' || typeof parsed.requestsStarted !== 'number') {
+        log.error(`[Metrics] ${filePath} does not contain a metrics snapshot — ignored.`);
+        return null;
+    }
+    const flushedIso = typeof parsed.flushedAt === 'string' ? parsed.flushedAt : parsed.snapshotAt;
+    const ageMinutes = Math.max(0, Math.round((Date.now() - Date.parse(flushedIso)) / 60_000));
+    const completed = (parsed.requestsSucceeded ?? 0) + (parsed.requestsFailed ?? 0);
+    const merged = { ...blankSnapshot(), ...parsed } as MetricsSnapshot;
+    // Derived percentages are recomputed from the raw counters: a stale file may
+    // predate a fix or be edited, and a percent that disagrees with its counters
+    // is worse than no percent at all.
+    const dedupCandidates = merged.jobsExtracted + merged.jobsDeduplicated;
+    return {
+        ...merged,
+        source: 'file',
+        // The crawl that produced this file has ended; its uptime is history, not
+        // a current figure, so it is not reported as though it were live.
+        crawlStartedAt: null,
+        uptimeSeconds: null,
+        successRatePct: completed > 0 ? Math.round((merged.requestsSucceeded / completed) * 100) : null,
+        dedupRatioPct: dedupCandidates > 0
+            ? Math.round((merged.jobsDeduplicated / dedupCandidates) * 1000) / 10
+            : null,
+        requestsInFlight: Math.max(0, merged.requestsStarted - merged.requestsSucceeded - merged.requestsFailed),
+        flushedAt: flushedIso,
+        statement: statementFor('file', completed, merged.requestsInFlight ?? 0, ageMinutes),
+    };
+}
+
+/** A snapshot with nothing measured, so callers can say "unknown". */
+export function blankSnapshot(): MetricsSnapshot {
+    return {
+        source: 'none',
+        snapshotAt: new Date(0).toISOString(),
+        requestsStarted: 0,
+        requestsSucceeded: 0,
+        requestsFailed: 0,
+        requestsInFlight: 0,
+        successRatePct: null,
+        jobsExtracted: 0,
+        jobsDeduplicated: 0,
+        jobsStored: 0,
+        jobsPersistenceFailed: 0,
+        jobsPerMinute: 0,
+        dedupRatioPct: null,
+        rateLimitHits: 0,
+        proxyFailures: 0,
+        requestsPerMinute: 0,
+        avgResponseTimeMs: 0,
+        p95ResponseTimeMs: 0,
+        peakMemoryMb: 0,
+        currentMemoryMb: 0,
+        crawlStartedAt: null,
+        uptimeSeconds: null,
+        flushedAt: null,
+        lastJobExtractedAt: 0,
+        statement: statementFor('none', 0, 0, null),
+    };
+}
+
+/** The live snapshot when this process is crawling, otherwise the stored one. */
+export function currentOrStoredSnapshot(filePath: string = METRICS_PATH): MetricsSnapshot {
+    if (metricsLive) return getMetricsSnapshot();
+    return loadMetricsSnapshot(filePath) ?? blankSnapshot();
 }
 
 // ─── Formatted Log Line ───────────────────────────────────────────────────────
@@ -302,12 +456,14 @@ export function logMetricsSummary(): void {
     const minsAgo = s.lastJobExtractedAt
         ? Math.round((Date.now() - s.lastJobExtractedAt) / 60_000)
         : null;
+    const rate = s.successRatePct === null ? 'unknown' : `${s.successRatePct}%`;
+    const dedup = s.dedupRatioPct === null ? 'unknown' : `${s.dedupRatioPct}%`;
 
     log.info(
         `[Metrics] ✓${s.requestsSucceeded} ✗${s.requestsFailed} ` +
-        `(${s.successRatePct}% ok) | ` +
+        `(${rate} ok) | ` +
         `jobs:${s.jobsExtracted} dedup:${s.jobsDeduplicated} stored:${s.jobsStored} persistFail:${s.jobsPersistenceFailed} | ` +
-        `jobs/min:${s.jobsPerMinute} dedupRatio:${s.dedupRatioPct}% | ` +
+        `jobs/min:${s.jobsPerMinute} dedupRatio:${dedup} | ` +
         `rpm:${s.requestsPerMinute} avgRt:${s.avgResponseTimeMs}ms p95Rt:${s.p95ResponseTimeMs}ms | ` +
         `429s:${s.rateLimitHits} proxyFail:${s.proxyFailures} | ` +
         `mem:${s.currentMemoryMb}MB ` +

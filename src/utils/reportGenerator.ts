@@ -9,13 +9,13 @@
  *   npm run monitor:report:json   # Export as JSON to storage/
  */
 
-import { getMetricsSnapshot, type MetricsSnapshot } from './metrics.js';
+import { currentOrStoredSnapshot, type MetricsSnapshot } from './metrics.js';
 import { getHealthStatus, type HealthReport, type HealthSeverity } from './healthCheck.js';
 import { getDedupStats } from './dedup.js';
 import { getAllDomainStats } from './domainQueue.js';
 import { getViolationHistory } from './rateLimitHandler.js';
 import { getStoreSize } from './dedupStore.js';
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, writeFileSync , statSync } from 'node:fs';
 import { join } from 'node:path';
 import { log } from 'crawlee';
 
@@ -23,14 +23,19 @@ import { log } from 'crawlee';
 
 export interface MonitorReport {
     generatedAt: string;
-    uptime: { seconds: number; minutes: number; startedAt: number };
+    /** Where the numbers came from — a live crawl, a flushed snapshot, or nothing. */
+    dataSource: MetricsSnapshot['source'];
+    /** Sentence stating what the figures cover. */
+    dataStatement: string;
+    /** Null when no crawl ran in this process or when it has no recorded start. */
+    uptime: { seconds: number | null; minutes: number | null; startedAt: number | null };
     summary: {
         severity: HealthSeverity;
         jobsExtracted: number;
         jobsStored: number;
         jobsDeduplicated: number;
-        dedupRatioPct: number;
-        successRatePct: number;
+        dedupRatioPct: number | null;
+        successRatePct: number | null;
         requestsPerMinute: number;
         rateLimitHits: number;
         proxyFailures: number;
@@ -54,7 +59,8 @@ export interface MonitorReport {
         totalViolations: number;
     };
     liveness: {
-        lastChecked: string;
+        /** Null when no liveness check has ever been recorded. */
+        lastChecked: string | null;
         staleJobsPending: number;
         distributionAvailable: boolean;
         note: string;
@@ -80,7 +86,9 @@ function severityColor(sev: HealthSeverity): string {
 // ─── Report Generator ─────────────────────────────────────────────────────────
 
 export async function generateMonitorReport(): Promise<MonitorReport> {
-    const metrics = getMetricsSnapshot();
+    // When no crawl runs in this process, report the last flushed snapshot and
+    // say how old it is, rather than reporting an empty process as if it were a crawl.
+    const metrics = currentOrStoredSnapshot();
     const health = getHealthStatus();
     const dedupStats = await getDedupStats();
 
@@ -110,6 +118,7 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
 
     // Liveness data — check if health report file exists
     let livenessAvailable = false;
+    let livenessCheckedAt: string | null = null;
     let staleJobs = 0;
     try {
         const healthPath = join(process.cwd(), 'storage', 'health-report.json');
@@ -117,6 +126,11 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
             const raw = readFileSync(healthPath, 'utf-8');
             const parsed = JSON.parse(raw);
             livenessAvailable = true;
+            // The honest timestamp is when the file was written, not "now".
+            const checked = (parsed as { checkedAt?: string; timestamp?: string }).checkedAt
+                ?? (parsed as { timestamp?: string }).timestamp
+                ?? null;
+            livenessCheckedAt = checked ?? new Date(statSync(healthPath).mtimeMs).toISOString();
             // Extract liveness distribution from the jobs table if available
         }
     } catch {
@@ -125,9 +139,11 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
 
     const report: MonitorReport = {
         generatedAt: new Date().toISOString(),
+        dataSource: metrics.source,
+        dataStatement: metrics.statement,
         uptime: {
             seconds: metrics.uptimeSeconds,
-            minutes: Math.round(metrics.uptimeSeconds / 60),
+            minutes: metrics.uptimeSeconds === null ? null : Math.round(metrics.uptimeSeconds / 60),
             startedAt: metrics.crawlStartedAt,
         },
         summary: {
@@ -152,7 +168,7 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
             totalViolations: violations.length,
         },
         liveness: {
-            lastChecked: new Date().toISOString(),
+            lastChecked: livenessCheckedAt,
             staleJobsPending: staleJobs,
             distributionAvailable: livenessAvailable,
             note: livenessAvailable
@@ -173,7 +189,8 @@ export function printMonitorReport(report: MonitorReport): void {
     console.log(`${C.bold}${C.cyan}║           Crawl-Job — Unified Monitoring Report           ║${C.reset}`);
     console.log(`${C.bold}${C.cyan}╚══════════════════════════════════════════════════════════╝${C.reset}`);
     console.log(`  ${C.grey}Generated: ${report.generatedAt}${C.reset}`);
-    console.log(`  ${C.grey}Uptime: ${report.uptime.minutes} min${C.reset}\n`);
+    console.log(`  ${C.grey}Uptime: ${report.uptime.minutes === null ? 'no crawl in this process' : `${report.uptime.minutes} min`}${C.reset}`);
+    console.log(`  ${C.grey}Data: ${report.dataStatement}${C.reset}\n`);
 
     // ── Health Severity ──
     const sevIcon = s.severity === 'healthy' ? '✓' : s.severity === 'degraded' ? '⚠' : '✗';
@@ -189,12 +206,12 @@ export function printMonitorReport(report: MonitorReport): void {
     console.log(`\n  ${C.bold}Jobs${C.reset}`);
     console.log(`    Extracted:  ${s.jobsExtracted}`);
     console.log(`    Stored:     ${s.jobsStored}`);
-    console.log(`    Dedup'd:    ${s.jobsDeduplicated} (${s.dedupRatioPct}%)`);
+    console.log(`    Dedup'd:    ${s.jobsDeduplicated} (${s.dedupRatioPct === null ? 'no records seen yet' : `${s.dedupRatioPct}%`})`);
     console.log(`    Store size: ${report.dedup.storeSize} fingerprints`);
 
     // ── Performance ──
     console.log(`\n  ${C.bold}Performance${C.reset}`);
-    console.log(`    Success rate:  ${s.successRatePct}%`);
+    console.log(`    Success rate:  ${s.successRatePct === null ? 'unknown (no completed request)' : `${s.successRatePct}%`}`);
     console.log(`    RPM:           ${s.requestsPerMinute}`);
     console.log(`    Avg resp. time: ${s.avgResponseTimeMs}ms`);
     const p95Col = s.avgResponseTimeMs > 5000 ? C.red : s.avgResponseTimeMs > 2000 ? C.yellow : C.green;

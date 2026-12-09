@@ -54,8 +54,10 @@ const testCases = [
                 if (snapshot.jobsStored !== 0) {
                     throw new Error(`expected jobsStored=0, got ${snapshot.jobsStored}`);
                 }
-                if (snapshot.dedupRatioPct !== 100) {
-                    throw new Error(`expected dedupRatioPct=100, got ${snapshot.dedupRatioPct}`);
+                // W40: the ratio is over candidates seen (1 rejected of 2), not
+                // over extracted records only, which could exceed 100%.
+                if (snapshot.dedupRatioPct !== 50) {
+                    throw new Error(`expected dedupRatioPct=50, got ${snapshot.dedupRatioPct}`);
                 }
             } finally {
                 closeMetrics();

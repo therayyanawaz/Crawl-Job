@@ -18,7 +18,7 @@
  */
 
 import { log } from 'crawlee';
-import { getMetricsSnapshot, MetricsSnapshot } from './metrics.js';
+import { currentOrStoredSnapshot, MetricsSnapshot } from './metrics.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -42,6 +42,8 @@ export interface HealthReport {
     checks: HealthCheck[];
     /** Human-readable summary for log output / alert body. */
     summary: string;
+    /** Where the numbers came from: 'live', a flushed snapshot, or nothing. */
+    dataSource: MetricsSnapshot['source'];
 }
 
 // ─── Threshold Helpers ────────────────────────────────────────────────────────
@@ -130,40 +132,78 @@ const T = {
 
 // ─── Individual Checks ────────────────────────────────────────────────────────
 
+/**
+ * Health cannot be asserted without evidence. A report built on nothing must say
+ * so rather than defaulting to "healthy".
+ */
+function checkDataAvailable(s: MetricsSnapshot): HealthCheck {
+    const name = 'metrics_data';
+    if (s.source === 'none') {
+        return {
+            name, passed: false, severity: 'warning',
+            reason: 'No crawl has run in this process and no snapshot exists — health is unknown',
+            value: 'none', threshold: 'live|file',
+        };
+    }
+    return {
+        name, passed: true, severity: 'warning',
+        reason: s.source === 'live' ? 'Live counters from this process' : `Last flushed snapshot (${s.flushedAt ?? 'unknown time'})`,
+        value: s.source, threshold: 'live|file',
+    };
+}
+
 function checkSuccessRate(s: MetricsSnapshot): HealthCheck {
     const name = 'success_rate';
     const total = s.requestsSucceeded + s.requestsFailed;
+    const rate = s.successRatePct;
+
+    // No completed request means the rate is unknown, not perfect.
+    if (rate === null) {
+        return {
+            name, passed: true, severity: 'warning',
+            reason: 'No request has completed yet — the success rate is unknown', value: 'N/A', threshold: 'N/A'
+        };
+    }
 
     // Not enough data yet — skip
     if (total < 5) {
         return {
             name, passed: true, severity: 'warning',
-            reason: 'Insufficient data (< 5 requests)', value: 'N/A', threshold: 'N/A'
+            reason: `Insufficient data (${total} completed request(s)) — ${rate}% so far is not yet a verdict`,
+            value: rate, threshold: 'N/A'
         };
     }
 
-    if (s.successRatePct < T.failureRateCrit) {
+    if (rate < T.failureRateCrit) {
         return {
             name, passed: false, severity: 'critical',
-            reason: `Success rate ${s.successRatePct}% is below critical threshold ${T.failureRateCrit}%`,
-            value: s.successRatePct, threshold: T.failureRateCrit,
+            reason: `Success rate ${rate}% is below critical threshold ${T.failureRateCrit}%`,
+            value: rate, threshold: T.failureRateCrit,
         };
     }
-    if (s.successRatePct < T.failureRateWarn) {
+    if (rate < T.failureRateWarn) {
         return {
             name, passed: false, severity: 'warning',
-            reason: `Success rate ${s.successRatePct}% is below warning threshold ${T.failureRateWarn}%`,
-            value: s.successRatePct, threshold: T.failureRateWarn,
+            reason: `Success rate ${rate}% is below warning threshold ${T.failureRateWarn}%`,
+            value: rate, threshold: T.failureRateWarn,
         };
     }
     return {
         name, passed: true, severity: 'warning', reason: 'OK',
-        value: s.successRatePct, threshold: T.failureRateWarn
+        value: rate, threshold: T.failureRateWarn
     };
 }
 
 function checkNoProgress(s: MetricsSnapshot): HealthCheck {
     const name = 'no_progress';
+
+    // Skip when there is no crawl to judge
+    if (s.uptimeSeconds === null) {
+        return {
+            name, passed: true, severity: 'warning',
+            reason: 'No crawl has run yet — progress is unknown', value: 'N/A', threshold: 'N/A'
+        };
+    }
 
     // Skip if crawl is brand new
     if (s.uptimeSeconds < T.noProgressWarnMin * 60) {
@@ -265,6 +305,13 @@ function checkProxyPool(s: MetricsSnapshot): HealthCheck {
 
 function checkZeroJobsEarlyRun(s: MetricsSnapshot): HealthCheck {
     const name = 'zero_jobs_early';
+    if (s.uptimeSeconds === null) {
+        return {
+            name, passed: true, severity: 'warning',
+            reason: 'No crawl has run yet — nothing to evaluate',
+            value: 'N/A', threshold: T.zeroJobsAfterMin,
+        };
+    }
     const uptimeMin = Math.round(s.uptimeSeconds / 60);
     if (uptimeMin >= T.zeroJobsAfterMin && s.jobsExtracted === 0) {
         return {
@@ -286,10 +333,13 @@ function checkZeroJobsEarlyRun(s: MetricsSnapshot): HealthCheck {
  * Evaluates all health checks against current metrics and returns a HealthReport.
  * Pure function — no side effects, just reads metrics and returns status.
  */
-export function getHealthStatus(): HealthReport {
-    const snapshot = getMetricsSnapshot();
+export function getHealthStatus(snapshotPath?: string): HealthReport {
+    // A separate process (monitor, report) measures nothing itself, so it reads
+    // the crawl that actually happened instead of judging an empty process.
+    const snapshot = currentOrStoredSnapshot(snapshotPath);
 
     const checks: HealthCheck[] = [
+        checkDataAvailable(snapshot),
         checkSuccessRate(snapshot),
         checkNoProgress(snapshot),
         checkMemory(snapshot),
@@ -307,9 +357,13 @@ export function getHealthStatus(): HealthReport {
     else if (warningChecks.length > 0) severity = 'degraded';
 
     const failedReasons = failedChecks.map((c) => `[${c.severity.toUpperCase()}] ${c.reason}`);
-    const productivity = `${snapshot.jobsPerMinute} jobs/min, dedup ${snapshot.dedupRatioPct}% (${snapshot.jobsDeduplicated}/${snapshot.jobsExtracted}), stored ${snapshot.jobsStored}`;
+    const rateText = snapshot.successRatePct === null ? 'success rate unknown' : `${snapshot.successRatePct}% success rate`;
+    const dedupText = snapshot.dedupRatioPct === null
+        ? 'no records seen yet'
+        : `dedup ${snapshot.dedupRatioPct}% (${snapshot.jobsDeduplicated} of ${snapshot.jobsDeduplicated + snapshot.jobsExtracted} records)`;
+    const productivity = `${snapshot.jobsPerMinute} jobs/min, ${dedupText}, stored ${snapshot.jobsStored}`;
     const summary = severity === 'healthy'
-        ? `Crawler healthy — ${snapshot.jobsExtracted} jobs extracted, ${snapshot.successRatePct}% success rate, ${productivity}`
+        ? `Crawler healthy — ${snapshot.jobsExtracted} jobs extracted, ${rateText}, ${productivity}`
         : `Crawler ${severity.toUpperCase()}: ` + failedReasons.join(' | ') + ` | Productivity: ${productivity}`;
 
     return {
@@ -318,6 +372,7 @@ export function getHealthStatus(): HealthReport {
         snapshot,
         checks,
         summary,
+        dataSource: snapshot.source,
     };
 }
 
