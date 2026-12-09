@@ -29,6 +29,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
+import { executeChat } from './llmClient.js';
 import * as yaml from 'js-yaml';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
@@ -433,177 +434,11 @@ async function callLLM(
     userPrompt: string,
     config: LLMProviderConfig,
 ): Promise<string> {
-    if (config.apiFormat === 'gemini') {
-        return callGemini(systemPrompt, userPrompt, config);
-    }
-    if (config.apiFormat === 'anthropic') {
-        return callAnthropic(systemPrompt, userPrompt, config);
-    }
-    if (config.apiFormat === 'ollama') {
-        return callOllama(systemPrompt, userPrompt, config);
-    }
-    // Default: OpenAI-compatible
-    return callOpenAI(systemPrompt, userPrompt, config);
-}
-
-function buildHeaders(config: LLMProviderConfig): Record<string, string> {
-    const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...config.extraHeaders,
-    };
-    if (config.authHeader && config.apiKey) {
-        headers[config.authHeader] = config.authHeader === 'Authorization'
-            ? `Bearer ${config.apiKey}`
-            : config.apiKey;
-    }
-    return headers;
-}
-
-async function callOpenAI(
-    systemPrompt: string,
-    userPrompt: string,
-    config: LLMProviderConfig,
-): Promise<string> {
-    const url = `${config.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
-    const headers = buildHeaders(config);
-
-    const body = {
-        model: config.modelName,
-        messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-        ],
-        temperature: 0.4,
-        max_tokens: 8192,
-        stream: false,
-    };
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(config.timeoutMs),
-    });
-
-    if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`LLM API error (${config.provider}): ${res.status} ${res.statusText} — ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content?.trim() || '';
-}
-
-async function callAnthropic(
-    systemPrompt: string,
-    userPrompt: string,
-    config: LLMProviderConfig,
-): Promise<string> {
-    const url = `${config.baseUrl.replace(/\/+$/, '')}/v1/messages`;
-    const headers = buildHeaders(config);
-
-    const body = {
-        model: config.modelName,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userPrompt }],
-        max_tokens: 8192,
-        temperature: 0.4,
-    };
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(config.timeoutMs),
-    });
-
-    if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`LLM API error (${config.provider}): ${res.status} ${res.statusText} — ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json() as { content?: Array<{ type: string; text?: string }> };
-    const textBlocks = data.content?.filter(b => b.type === 'text') || [];
-    return textBlocks.map(b => b.text || '').join('\n').trim();
-}
-
-async function callGemini(
-    systemPrompt: string,
-    userPrompt: string,
-    config: LLMProviderConfig,
-): Promise<string> {
-    const baseUrl = config.baseUrl.replace(/\/+$/, '');
-    const model = encodeURIComponent(config.modelName);
-    // The provider's own resolved credential only — no ambient fallback.
-    const apiKey = config.apiKey ?? '';
-    if (!apiKey) throw new Error('Gemini API key missing — set GEMINI_API_KEY in .env');
-
-    const url = `${baseUrl}/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-    const body = {
-        contents: [
-            {
-                role: 'user',
-                parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-            },
-        ],
-        generationConfig: {
-            temperature: 0.4,
-            maxOutputTokens: 8192,
-        },
-    };
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(config.timeoutMs),
-    });
-
-    if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Gemini API error: ${res.status} ${res.statusText} — ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    return parts.map(p => p.text || '').join('\n').trim();
-}
-
-async function callOllama(
-    systemPrompt: string,
-    userPrompt: string,
-    config: LLMProviderConfig,
-): Promise<string> {
-    const url = `${config.baseUrl.replace(/\/+$/, '')}/api/chat`;
-
-    const body = {
-        model: config.modelName,
-        messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-        ],
-        options: {
-            temperature: 0.4,
-            num_predict: 8192,
-        },
-        stream: false,
-    };
-
-    const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(config.timeoutMs),
-    });
-
-    if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Ollama API error: ${res.status} ${res.statusText} — ${errText.slice(0, 200)}`);
-    }
-
-    const data = await res.json() as { message?: { content?: string } };
-    return data.message?.content?.trim() || '';
+    // W26: one transport, one retry policy, capability-driven request shape.
+    return executeChat(config, [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+    ], { temperature: 0.4, maxOutputTokens: 8192 });
 }
 
 // ─── Main evaluation function ────────────────────────────────────────────────

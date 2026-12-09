@@ -283,6 +283,13 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Credentials in proxy URLs are masked wherever the pool is reported.
 - Proven: 288 passed with PostgreSQL.
 
+### 2026-12-09 — W26 (verified)
+
+- One transport for every LLM provider; no per-client fetch or retry copy.
+- Retry semantics stated once: transient only, Retry-After honoured, bounded by attempts and time.
+- Health probes now use the configured endpoint, not a hard-coded vendor host.
+- Proven: 296 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

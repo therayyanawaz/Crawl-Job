@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 25,
+    "verified": 26,
     "in_progress": 3,
-    "pending": 20
+    "pending": 19
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -925,7 +925,7 @@
         "Added src/utils/proxyPool.ts: a mutable pool with round-robin selection over currently available proxies, exponential quarantine (30s doubling to 30min), automatic drop after maxConsecutiveFailures, and needsRefill()/stats().",
         "Crawlee's ProxyConfiguration now uses newUrlFunction backed by the live pool. Previously the pool was snapshotted into proxyUrls at startup and the refresh timer replaced a local variable, so dead proxies stayed in rotation for the whole run.",
         "Health is learned from real traffic: each request remembers its proxy and the post-navigation hook credits success or quarantines on 403/407/rate-limit/block.",
-        "p47the refresh timer no longer revalidates the whole pool on a schedule; it replenishes only when the available count falls below the minimum, and it is unref'd so it cannot keep the process alive.",
+        "The refresh timer no longer revalidates the whole pool on a schedule; it replenishes only when the available count falls below the minimum, and it is unref'd so it cannot keep the process alive.",
         "Proxy statistics mask credentials (user:pass@) so a pool dump is not a password dump."
       ],
       "tests": [
@@ -946,7 +946,7 @@
     {
       "task_id": "W26",
       "title": "Unify LLM clients, capabilities, configuration and retry policy",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "S14",
         "S15",
@@ -957,12 +957,28 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/services/llmClient.ts: one capability table (format, chat path, models path, system-role support, output cap, auth style) and one request builder for openai-compatible, anthropic, gemini and ollama.",
+        "One retry policy: retries only 408/425/429/5xx and network errors, honours Retry-After (seconds and HTTP-date), exponential backoff with jitter, an attempt cap and a total time budget; a 401 is now sent once.",
+        "jdEvaluator's four per-provider call functions and its bespoke error handling were deleted; callLLM delegates to executeChat.",
+        "llmExtractor's private fetchWithRetry now uses the shared policy, and its health check uses describeHealthProbe, so the configured base URL and auth are respected for anthropic and gemini instead of hard-coded public hosts.",
+        "Configuration errors (unknown provider, missing credential) fail before any network request, and HTTP error bodies are redacted before being put in an exception."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL: 296 passed, 0 failed, 0 skipped across 41 suites; tsc=0.",
+        "llmClient suite (8): per-format request shape and auth; output cap clamped; invalid config never reaches the network; 401 sent once while 429 retries honour Retry-After (7s observed); attempt and total-budget caps; network errors retried and the message redacted; executeChat round-trips against a local server and surfaces 401; source guard that no duplicate provider callers remain."
+      ],
+      "evidence_paths": [
+        "src/services/llmClient.ts",
+        "src/services/jdEvaluator.ts",
+        "src/services/llmExtractor.ts",
+        "tests/llmClient.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "The shared policy assumes providers use their documented paths; a provider that requires a different chat path needs a capabilities entry rather than a special case."
+      ],
+      "next_action": "W27."
     },
     {
       "task_id": "W27",
@@ -1434,7 +1450,7 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T10:29:40.350Z",
+  "last_updated": "2026-12-09T10:53:51.850Z",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
     "verified": 21,

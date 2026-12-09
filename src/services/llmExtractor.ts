@@ -1,6 +1,7 @@
 import TurndownService from 'turndown';
 import crypto from 'crypto';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
+import { DEFAULT_RETRY_POLICY, describeHealthProbe, retryFetch } from './llmClient.js';
 import { getCachedResult, setCachedResult } from '../utils/llmCache.js';
 import { getDailySpend, isBudgetExceeded, recordTokenUsage } from '../utils/costGuard.js';
 
@@ -470,52 +471,17 @@ function logTokenUsage(provider: string, data: unknown): void {
     }
 }
 
+/** W26: the extractor shares the one retry policy instead of its own copy. */
 async function fetchWithRetry(
     url: string,
     options: RequestInit,
     maxRetries: number = 3
 ): Promise<Response> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
-        try {
-            const res = await fetch(url, options);
-
-            if (res.status === 429 || res.status >= 500) {
-                const retryAfter = res.headers.get('retry-after');
-                const parsedRetryAfter = retryAfter ? Number.parseInt(retryAfter, 10) : Number.NaN;
-                const waitMs = Number.isFinite(parsedRetryAfter)
-                    ? parsedRetryAfter * 1000
-                    : Math.min(1000 * Math.pow(2, attempt) + Math.random() * 500, 30000);
-
-                console.warn(
-                    `[LLMExtractor] HTTP ${res.status} on attempt ${attempt + 1}/${maxRetries}. ` +
-                    `Retrying in ${Math.round(waitMs / 1000)}s...`
-                );
-
-                if (attempt < maxRetries - 1) {
-                    await new Promise((resolve) => setTimeout(resolve, waitMs));
-                    continue;
-                }
-
-                return res;
-            }
-
-            return res;
-        } catch (err) {
-            lastError = err as Error;
-            const waitMs = Math.min(1000 * Math.pow(2, attempt) + Math.random() * 500, 15000);
-            console.warn(
-                `[LLMExtractor] Network error on attempt ${attempt + 1}/${maxRetries}: ` +
-                `${(err as Error).message}. Retrying in ${Math.round(waitMs / 1000)}s...`
-            );
-            if (attempt < maxRetries - 1) {
-                await new Promise((resolve) => setTimeout(resolve, waitMs));
-            }
-        }
-    }
-
-    throw lastError ?? new Error('fetchWithRetry: all attempts failed');
+    const { response } = await retryFetch(url, options, {
+        ...DEFAULT_RETRY_POLICY,
+        maxAttempts: Math.max(1, maxRetries),
+    });
+    return response;
 }
 
 function getMarkdownCap(provider: string): number {
@@ -736,8 +702,12 @@ export async function checkLLMHealth(config: LLMProviderConfig = loadLLMConfig()
     const provider = config.provider;
 
     try {
+        // W26: the probe URL and auth come from the same capability table as chat,
+        // so an anthropic-compatible proxy or a Gemini base URL is not ignored.
+        const probe = describeHealthProbe(config);
+
         if (provider === 'ollama') {
-            const res = await fetch(`${trimTrailingSlash(config.baseUrl)}/api/tags`, {
+            const res = await fetch(probe.url, {
                 signal: AbortSignal.timeout(5000),
             });
 
@@ -763,30 +733,14 @@ export async function checkLLMHealth(config: LLMProviderConfig = loadLLMConfig()
             return true;
         }
 
-        let url = '';
-        if (provider === 'lmstudio') {
-            url = buildOpenAIResourceUrl(config.baseUrl, 'models');
-        } else if (config.apiFormat === 'anthropic') {
-            url = 'https://api.anthropic.com/v1/models';
-        } else if (config.apiFormat === 'gemini') {
-            if (!config.apiKey) {
-                console.error('[LLMHealth] ❌ google not reachable: API key is missing');
-                return false;
-            }
-            url = `https://generativelanguage.googleapis.com/v1beta/models?key=${config.apiKey}`;
-        } else {
-            url = buildOpenAIResourceUrl(config.baseUrl, 'models');
+        if (config.apiFormat === 'gemini' && !config.apiKey) {
+            console.error('[LLMHealth] ❌ google not reachable: API key is missing');
+            return false;
         }
 
-        const headers = buildHeaders(config);
-        if (config.apiFormat === 'gemini') {
-            delete headers.Authorization;
-            delete headers['x-api-key'];
-        }
-
-        const res = await fetch(url, {
+        const res = await fetch(probe.url, {
             method: 'GET',
-            headers,
+            headers: probe.headers,
             signal: AbortSignal.timeout(5000),
         });
 
