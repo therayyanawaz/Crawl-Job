@@ -27,7 +27,7 @@
  *   20. Ashby jobs.ashbyhq.com still works (regression guard)
  *   21. Workable careers.workable.com subdomain variant
  *   22. Workable apply.workable.com still works (regression guard)
- *   23. IBM detect() by provider field and by name
+ *   23. IBM detect() by provider field only (a display name must not hijack)
  *   24. local-parser detect() by command and by script
  *   25. local-parser fetch() returns empty array with no command/script
  *   26. solidjobs detect() resolves public-api/offers/<division> URL
@@ -663,7 +663,7 @@ const tests = [
 
     // ── 23. IBM detect() works with provider field ────────────────────────
     {
-        name: 'ibm detect() activates on entry.provider === "ibm" or name containing "ibm"',
+        name: 'ibm detect() activates only on entry.provider === "ibm" (W16: no name hijack)',
         run: async () => {
             resetProviderCache();
             const providers = await loadProviders();
@@ -676,9 +676,10 @@ const tests = [
             const byProvider = ibm.detect({ name: 'test', provider: 'ibm' });
             assert(byProvider !== null, 'IBM detect() should match entry.provider === "ibm"');
 
-            // Should detect by name
+            // A display name alone must not select IBM's board (W16/S08):
+            // "IBM Technologies India" may be a different employer on another ATS.
             const byName = ibm.detect({ name: 'IBM Careers' });
-            assert(byName !== null, 'IBM detect() should match name containing "ibm"');
+            assert(byName === null, 'IBM detect() must not match on a display name');
 
             // Should NOT detect random entries
             const noMatch = ibm.detect({ name: 'Acme Corp' });

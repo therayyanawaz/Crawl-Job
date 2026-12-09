@@ -144,11 +144,16 @@ export function parseJobstreetItem(
     const location = String(item.location ?? '').trim();
     const postedAt = toEpochMs(item.listingDate);
 
+    // The search API returns a short teaser, not the ad body. It is kept as a
+    // teaser, never promoted to a description.
     return {
         title,
         url,
+        sourceJobId: item.id != null ? String(item.id) : undefined,
         company,
         location,
+        locations: location ? [location] : [],
+        description: '',
         ...(postedAt !== undefined ? { postedAt } : {}),
         source: 'jobstreet',
     } as Job;

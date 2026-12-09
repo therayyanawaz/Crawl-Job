@@ -50,11 +50,28 @@ function parseRecruiteeResponse(data: any, company: string): Job[] {
             }
         }
 
+        const descriptionParts: string[] = [];
+        if (typeof offer.description === 'string' && offer.description.trim()) {
+            descriptionParts.push(offer.description);
+        }
+        if (typeof offer.requirements === 'string' && offer.requirements.trim()) {
+            descriptionParts.push(`<h2>Requirements</h2>${offer.requirements}`);
+        }
+
         jobs.push({
             title,
             url: url || '',
+            applyUrl:
+                typeof offer.careers_apply_url === 'string' && offer.careers_apply_url.startsWith('http')
+                    ? offer.careers_apply_url
+                    : undefined,
+            sourceJobId: offer.id != null ? String(offer.id) : undefined,
             company,
             location,
+            locations: location ? [location] : [],
+            description: descriptionParts.join('\n'),
+            descriptionFormat: 'html',
+            remoteMode: offer.remote === true ? 'remote' : 'unknown',
             postedAt: offer.published_at
                 ? new Date(offer.published_at).getTime()
                 : undefined,

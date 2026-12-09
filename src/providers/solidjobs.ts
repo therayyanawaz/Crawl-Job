@@ -92,12 +92,19 @@ const provider: Provider = {
             .map((j: any) => ({
                 title: j.title || '',
                 url: j.url as string,
+                sourceJobId: j.id != null ? String(j.id) : undefined,
                 company: j.company || company,
                 location: Array.isArray(j.locations)
                     ? j.locations.join(', ')
                     : typeof j.locations === 'string'
                         ? j.locations
                         : '',
+                locations: Array.isArray(j.locations)
+                    ? j.locations.filter((v: unknown): v is string => typeof v === 'string')
+                    : [],
+                description: typeof j.description === 'string' ? j.description : '',
+                descriptionFormat: 'html' as const,
+                postedAt: typeof j.publishedAt === 'string' ? Date.parse(j.publishedAt) || undefined : undefined,
                 source: 'solidjobs' as const,
             }));
     },

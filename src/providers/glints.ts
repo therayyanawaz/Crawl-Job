@@ -154,11 +154,17 @@ export function parseGlintsItem(
     const location = String(item.location ?? '').trim();
     const postedAt = toEpochMs(item.postedAt);
 
+    const description = typeof item.description === 'string' ? item.description : '';
+
     return {
         title,
         url,
+        sourceJobId: item.id != null ? String(item.id) : undefined,
         company,
         location,
+        locations: location ? [location] : [],
+        description,
+        descriptionFormat: 'html',
         ...(postedAt !== undefined ? { postedAt } : {}),
         source: 'glints',
     } as Job;

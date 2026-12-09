@@ -61,12 +61,30 @@ async function fetchGreenhouseJobs(
         const absoluteUrl: string | undefined = j.absolute_url;
         if (!title || !absoluteUrl) continue;
 
+        // Greenhouse returns location as {name}; offices are a fallback only.
+        const locationName: string | undefined = j.location?.name;
+        const officeNames: string[] = Array.isArray(j.offices)
+            ? j.offices.map((o: any) => o?.name).filter((n: unknown): n is string => typeof n === 'string' && n.length > 0)
+            : [];
+        const locations = [...new Set([locationName, ...officeNames].filter((v): v is string => Boolean(v)))];
+
+        // `content=true` was requested, so keep the description it returned.
+        const content: string | undefined = typeof j.content === 'string' ? j.content : undefined;
+
         jobs.push({
             title,
             url: absoluteUrl,
+            applyUrl: absoluteUrl,
+            sourceJobId: j.id != null ? String(j.id) : undefined,
             company: j.metadata?.company ?? company,
-            location: j.metadata?.location ?? j.offices?.map((o: any) => o.name).join(', ') ?? '',
-            postedAt: parseIsoDateOrMs(j.updated_at),
+            location: locations.join(', '),
+            locations,
+            description: content ?? '',
+            descriptionFormat: 'html',
+            // updated_at is an update time, not a posting time. Only an explicit
+            // first-published value may become postedAt.
+            postedAt: parseIsoDateOrMs(j.first_published ?? j.posted_at),
+            updatedAt: parseIsoDateOrMs(j.updated_at),
             source: 'greenhouse',
         });
     }

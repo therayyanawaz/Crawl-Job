@@ -25,6 +25,17 @@ export interface RawJobListing {
     source: string;              // Platform key: indeed, linkedin, naukri, internshala, google_serp, jsearch
     platformJobId?: string;      // Platform's own ID (e.g., Indeed jk=, LinkedIn numeric ID)
     sourceTier?: string;         // How it was collected: rss, jsearch, direct_crawl, headless, apify
+    descriptionFormat?: 'text' | 'html';
+    remoteMode?: 'onsite' | 'hybrid' | 'remote' | 'unknown';
+    locations?: string[];
+    updatedDate?: string;
+    compensation?: {
+        annualMin: number | null;
+        annualMax: number | null;
+        currency: string | null;
+        period: 'year' | 'month' | 'week' | 'day' | 'hour' | 'unknown';
+        evidence: string | null;
+    };
 }
 
 // ─── Source Tier ──────────────────────────────────────────────────────────────

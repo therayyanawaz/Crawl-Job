@@ -14,8 +14,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { log } from 'crawlee';
 import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js';
 import { makeHttpCtx } from './_http.js';
+import { resolveProviderEntry } from './resolve.js';
+import { normalizeProviderEntry } from './resolve.js';
+import type { ProviderResolution } from './resolve.js';
 
-export { makeHttpCtx };
+export { makeHttpCtx, resolveProviderEntry, normalizeProviderEntry };
+export type { ProviderResolution };
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -71,59 +75,74 @@ export async function resolveProvider(
     entry: ProviderEntry,
     providers?: Provider[]
 ): Promise<Provider | null> {
+    const resolution = await resolveEntry(entry, providers);
+    return resolution.outcome === 'resolved' ? resolution.provider : null;
+}
+
+/**
+ * Full resolution for callers that must distinguish unsupported, ambiguous and
+ * misconfigured entries from a provider that simply returned zero jobs.
+ */
+export async function resolveEntry(
+    entry: ProviderEntry,
+    providers?: Provider[]
+): Promise<ProviderResolution> {
     const allProviders = providers ?? (await loadProviders());
+    const resolution = resolveProviderEntry(entry, allProviders);
 
-    // 1. Explicit provider
-    if (entry.provider) {
-        const match = allProviders.find(p => p.id === entry.provider);
-        if (match) return match;
-        log.warning(`[Providers] Explicit provider "${entry.provider}" not found for "${entry.name}"`);
-        return null;
+    if (resolution.outcome !== 'resolved') {
+        log.warning(`[Providers] "${entry?.name ?? 'unnamed'}": ${resolution.outcome} — ${resolution.reason}`);
     }
 
-    // 2. local-parser if configured with command/script
-    if (entry.command || entry.script) {
-        const localParser = allProviders.find(p => p.id === 'local-parser');
-        if (localParser) return localParser;
-    }
-
-    // 3. Auto-detection
-    for (const provider of allProviders) {
-        if (typeof provider.detect === 'function') {
-            try {
-                const result = provider.detect(entry);
-                if (result) return provider;
-            } catch {
-                // detection errors are non-fatal
-            }
-        }
-    }
-
-    return null;
+    return resolution;
 }
 
 /**
  * Fetches jobs from a specific portal entry using the resolved provider.
  */
-export async function fetchJobsForEntry(
+export interface EntryFetchResult {
+    resolution: ProviderResolution;
+    jobs: Job[];
+    error?: string;
+}
+
+/**
+ * Fetch one entry and keep the reason when nothing was fetched. The resolved
+ * (detected) entry is what reaches fetch(), so provider-added fields such as
+ * `api` or `workableSlug` are never lost.
+ */
+export async function fetchEntryResult(
     entry: ProviderEntry,
     provider?: Provider
-): Promise<Job[]> {
-    const resolved = provider ?? (await resolveProvider(entry));
-    if (!resolved) {
-        log.warning(`[Providers] No provider found for "${entry.name}" — skipping`);
-        return [];
+): Promise<EntryFetchResult> {
+    // An injected provider still runs its own detection, so a caller that
+    // already knows the provider cannot lose fields like `api` or the slug.
+    const resolution = provider
+        ? resolveProviderEntry(entry, [provider])
+        : await resolveEntry(entry);
+
+    if (resolution.outcome !== 'resolved') {
+        return { resolution, jobs: [] };
     }
 
     const ctx = makeHttpCtx();
     try {
-        const jobs = await resolved.fetch(entry, ctx);
-        log.info(`[Providers] "${entry.name}" (${resolved.id}): ${jobs.length} jobs fetched`);
-        return jobs;
+        const jobs = await resolution.provider.fetch(resolution.entry, ctx);
+        log.info(`[Providers] "${resolution.entry.name}" (${resolution.provider.id}): ${jobs.length} jobs fetched`);
+        return { resolution, jobs };
     } catch (err: any) {
-        log.warning(`[Providers] "${entry.name}" (${resolved.id}) fetch failed: ${err.message}`);
-        return [];
+        const message = err?.message ?? 'unknown error';
+        log.warning(`[Providers] "${resolution.entry.name}" (${resolution.provider.id}) fetch failed: ${message}`);
+        return { resolution, jobs: [], error: message };
     }
+}
+
+export async function fetchJobsForEntry(
+    entry: ProviderEntry,
+    provider?: Provider
+): Promise<Job[]> {
+    const result = await fetchEntryResult(entry, provider);
+    return result.jobs;
 }
 
 /**

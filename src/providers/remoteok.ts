@@ -15,10 +15,9 @@ const provider: Provider = {
     id: 'remoteok',
 
     detect(entry: ProviderEntry): ProviderEntry | null {
-        // Always detectable — acts as a feed provider
+        // An aggregate feed is never selected from a company display name: a
+        // company called "Remote Tools" with a Workable URL must stay Workable.
         if (entry.provider === 'remoteok') return { ...entry };
-        const name = (entry.name as string) ?? '';
-        if (name.toLowerCase().includes('remote')) return { ...entry };
         return null;
     },
 
@@ -34,9 +33,14 @@ const provider: Provider = {
             .map((j: any) => ({
                 title: j.title ?? j.position ?? '',
                 url: j.url,
+                applyUrl:
+                    typeof j.apply_url === 'string' && j.apply_url.startsWith('http') ? j.apply_url : undefined,
+                sourceJobId: j.id != null ? String(j.id) : j.slug != null ? String(j.slug) : undefined,
                 company: j.company ?? '',
                 location: j.location ?? 'Remote',
+                locations: j.location ? [j.location] : ['Remote'],
                 description: j.description ?? '',
+                descriptionFormat: 'html' as const,
                 postedAt: j.epoch ? j.epoch * 1000 : j.date ? new Date(j.date).getTime() : undefined,
                 source: 'remoteok',
             }));

@@ -1,60 +1,100 @@
 /**
  * src/providers/workable.ts
  *
- * Workable jobs provider — scrapes public markdown feed.
- * Ported from career-ops/providers/workable.mjs.
+ * Workable jobs provider — reads the public markdown feed at
+ * https://apply.workable.com/<slug>/jobs.md.
  *
- * Workable's JSON API requires authentication, but the markdown feed at
- * https://apply.workable.com/<slug>/jobs.md is publicly accessible.
+ * Contract notes (W18):
+ *   - Blank table cells are preserved, so a missing salary does not shift the
+ *     posted date into the salary column.
+ *   - The link in the Details column is the only source of a job URL. A slug is
+ *     never fabricated from the title.
+ *   - The feed has no description; the record stays incomplete rather than
+ *     inventing one.
  */
 
 import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js';
 
 const WORKABLE_RE = /^https:\/\/(?:apply|careers)\.workable\.com\/([a-z0-9-]+)/i;
 
-function parseWorkableMarkdown(markdown: string, company: string, slug: string): Job[] {
+/** "2 days ago", "Posted 3 days ago", "2026-11-02" or "Nov 2, 2026". */
+export function parseWorkableDate(raw: string): number | undefined {
+    const text = raw.trim();
+    if (!text) return undefined;
+
+    const relative = text.match(/(\d+)\s*(minute|hour|day|week|month)s?\s+ago/i);
+    if (relative) {
+        const amount = Number(relative[1]);
+        const unit = relative[2].toLowerCase();
+        const ms: Record<string, number> = {
+            minute: 60_000,
+            hour: 3_600_000,
+            day: 86_400_000,
+            week: 604_800_000,
+            month: 2_592_000_000,
+        };
+        return Date.now() - amount * ms[unit];
+    }
+
+    const parsed = Date.parse(text);
+    return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+function splitRow(line: string): string[] {
+    const trimmed = line.trim();
+    const withoutEdges = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+    return withoutEdges.split('|').map((cell) => cell.trim());
+}
+
+export function parseWorkableMarkdown(markdown: string, company: string, slug: string): Job[] {
     const jobs: Job[] = [];
-    const lines = markdown.split('\n');
-    let seenHeader = false;
 
-    for (const line of lines) {
-        if (!line.trim().startsWith('|') || !line.includes('[View]')) continue;
+    for (const line of markdown.split('\n')) {
+        if (!line.trim().startsWith('|')) continue;
 
-        const cells = line.split('|').map(c => c.trim()).filter(Boolean);
-
-        // Expected columns: Title, Department, Location, Type, Salary, Posted, Details
-        // Details column contains [View] link
+        const cells = splitRow(line);
         const title = cells[0] ?? '';
-        const location = cells[2] ?? '';
-        const details = cells[6] ?? '';
+        if (!title || /^title$/i.test(title) || /^-+$/.test(title)) continue;
 
-        if (!title || title === 'Title') {
-            seenHeader = true;
+        // Details column holds the only real link: [View](https://.../j/ABC123/)
+        const linkMatch = line.match(/\[[^\]]*\]\(([^)]+)\)/);
+        if (!linkMatch) continue;
+
+        let url = linkMatch[1].trim().replace(/\.md$/, '');
+        try {
+            url = new URL(url, `https://apply.workable.com/${slug}/`).href;
+        } catch {
             continue;
         }
 
-        // Extract URL from [View](...) markdown link in Details column
-        let url = '';
-        const linkMatch = details.match(/\[([^\]]*)\]\(([^)]+)\)/);
-        if (linkMatch) {
-            url = linkMatch[2].replace(/\.md$/, '');
+        const department = cells[1] ?? '';
+        const location = cells[2] ?? '';
+        const jobType = cells[3] ?? '';
+        const salary = cells[4] ?? '';
+        const posted = cells[5] ?? '';
+
+        const pathSegments = (() => {
             try {
-                const parsed = new URL(url);
-                if (parsed.hostname !== 'apply.workable.com') {
-                    url = `https://apply.workable.com/${slug}/${linkMatch[1]}`;
-                }
+                return new URL(url).pathname.split('/').filter(Boolean);
             } catch {
-                url = `https://apply.workable.com/${slug}/${title.toLowerCase().replace(/\s+/g, '-')}`;
+                return [];
             }
-        }
+        })();
 
         jobs.push({
             title,
-            url: url || `https://apply.workable.com/${slug}/`,
+            url,
+            sourceJobId: pathSegments[pathSegments.length - 1],
             company,
             location,
+            locations: location ? [location] : [],
+            description: '',
+            jobType: jobType || undefined,
+            salary: salary || undefined,
+            postedAt: parseWorkableDate(posted),
             source: 'workable',
-        });
+            ...(department ? { department } : {}),
+        } as Job);
     }
 
     return jobs;

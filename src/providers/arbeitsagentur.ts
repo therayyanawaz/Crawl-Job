@@ -105,6 +105,7 @@ function normalizeJob(job: Record<string, unknown>): Job & { refnr: string } | n
     return {
         title,
         url: DETAIL_BASE + encodeURIComponent(String(refnr)),
+        sourceJobId: String(refnr),
         company: String(job?.arbeitgeber ?? '').trim(),
         location: buildLocation(job?.arbeitsort as Record<string, unknown> | undefined),
         refnr: String(refnr),

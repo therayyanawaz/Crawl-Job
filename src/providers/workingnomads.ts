@@ -42,9 +42,13 @@ const provider: Provider = {
                     .map((j: any) => ({
                         title: j.title,
                         url: j.url,
+                        sourceJobId: j.id != null ? String(j.id) : undefined,
                         company: j.company ?? j.company_name ?? '',
                         location: j.location ?? 'Remote',
+                        locations: j.location ? [j.location] : ['Remote'],
                         description: j.description ?? '',
+                        descriptionFormat: 'html' as const,
+                        remoteMode: 'remote' as const,
                         postedAt: j.published_at
                             ? new Date(j.published_at).getTime()
                             : j.pub_date

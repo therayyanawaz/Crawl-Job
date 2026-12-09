@@ -2,17 +2,43 @@
  * src/providers/lever.ts
  *
  * Lever jobs provider — fetches from api.lever.co/v0/postings.
- * Ported from career-ops/providers/lever.mjs.
  *
- * Features:
- *   - Auto-detection from jobs.lever.co/<slug> URL
- *   - Full descriptions returned in list endpoint (no per-job fetch needed)
- *   - SSRF-safe host validation
+ * Contract notes (W17):
+ *   - The list endpoint returns full descriptions, so no per-job fetch is needed.
+ *   - descriptionPlain is preferred; otherwise the HTML description and the
+ *     additional list sections are kept.
+ *   - hostedUrl is the applicant-facing page, applyUrl the application form.
+ *   - EU boards live on api.eu.lever.co.
  */
 
 import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js';
 
-const LEVER_API_RE = /^https:\/\/(?:jobs|careers)\.lever\.co\/([a-z0-9-]+)/;
+const LEVER_CAREERS_RE = /^https:\/\/(?:jobs|careers)(\.eu)?\.lever\.co\/([a-z0-9-]+)/i;
+
+function buildLeverApiUrl(slug: string, region: string): string {
+    return `https://api${region}.lever.co/v0/postings/${slug}?mode=json`;
+}
+
+function buildDescription(job: any): { description: string; format: 'text' | 'html' } {
+    if (typeof job.descriptionPlain === 'string' && job.descriptionPlain.trim()) {
+        return { description: job.descriptionPlain, format: 'text' };
+    }
+
+    if (typeof job.description === 'string' && job.description.trim()) {
+        return { description: job.description, format: 'html' };
+    }
+
+    const sections: string[] = [];
+    if (Array.isArray(job.lists)) {
+        for (const list of job.lists) {
+            const text = typeof list?.text === 'string' ? list.text : '';
+            const content = typeof list?.content === 'string' ? list.content : '';
+            if (text || content) sections.push(`${text}\n${content}`.trim());
+        }
+    }
+
+    return { description: sections.join('\n\n'), format: 'html' };
+}
 
 const provider: Provider = {
     id: 'lever',
@@ -21,13 +47,15 @@ const provider: Provider = {
         const careersUrl = entry.careers_url;
         if (!careersUrl) return null;
 
-        const match = careersUrl.match(LEVER_API_RE);
+        const match = careersUrl.match(LEVER_CAREERS_RE);
         if (!match) return null;
 
-        const slug = match[1];
+        const region = match[1] ?? '';
+        const slug = match[2];
         return {
             ...entry,
-            api: `https://api.lever.co/v0/postings/${slug}?mode=json`,
+            leverSlug: slug,
+            api: buildLeverApiUrl(slug, region),
         };
     },
 
@@ -51,17 +79,37 @@ async function fetchLeverJobs(
 
     if (!Array.isArray(jobs)) return [];
 
-    return jobs
-        .filter((j: any) => j.text && j.hostedUrl)
-        .map((j: any) => ({
+    const result: Job[] = [];
+
+    for (const j of jobs) {
+        if (!j?.text || !j?.hostedUrl) continue;
+
+        const { description, format } = buildDescription(j);
+        const categories = j.categories ?? {};
+        const location = typeof categories.location === 'string' ? categories.location : '';
+        const allLocations = Array.isArray(categories.allLocations)
+            ? categories.allLocations.filter((v: unknown): v is string => typeof v === 'string' && v.length > 0)
+            : [];
+
+        result.push({
             title: j.text,
             url: j.hostedUrl,
-            company: company || j.categories?.team || 'Unknown Company',
-            location: j.categories?.location ?? '',
-            description: j.descriptionPlain ?? '',
+            applyUrl: typeof j.applyUrl === 'string' && j.applyUrl.startsWith('http') ? j.applyUrl : undefined,
+            sourceJobId: j.id != null ? String(j.id) : undefined,
+            company: company || categories.team || 'Unknown Company',
+            location,
+            locations: [...new Set([location, ...allLocations].filter(Boolean))],
+            description,
+            descriptionFormat: format,
             postedAt: j.createdAt ? new Date(j.createdAt).getTime() : undefined,
+            updatedAt: j.updatedAt ? new Date(j.updatedAt).getTime() : undefined,
+            remoteMode: categories.workplaceType === 'remote' ? 'remote' : 'unknown',
+            jobType: typeof categories.commitment === 'string' ? categories.commitment : undefined,
             source: 'lever',
-        }));
+        });
+    }
+
+    return result;
 }
 
 export default provider;

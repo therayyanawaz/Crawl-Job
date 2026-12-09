@@ -48,7 +48,8 @@ import { fetchInternshalaJobs } from './sources/internshalaHttp.js';
 import { fetchNaukriJobs } from './sources/naukriHttp.js';
 
 // ── Provider system imports (Phase 2: Core Logic)
-import { loadProviders, fetchJobsForEntry } from './providers/index.js';
+import { loadProviders, fetchJobsForEntry, fetchEntryResult } from './providers/index.js';
+import { providerJobToRawListing } from './domain/providerRecord.js';
 import { loadPortalConfig, getFilteredCompanies } from './utils/portalConfig.js';
 import { filterJobs } from './utils/filterPipeline.js';
 import type { Job as ProviderJob } from './providers/_types.js';
@@ -297,7 +298,15 @@ export async function runOrchestrator(
 
             // Fetch jobs from each company through its resolved provider
             const companyPromises = companies.map(async (entry) => {
-                const jobs = await fetchJobsForEntry(entry);
+                const outcome = await fetchEntryResult(entry);
+                if (outcome.resolution.outcome !== 'resolved') {
+                    log.warning(
+                        `[Providers] "${entry.name}": ${outcome.resolution.outcome} — ${outcome.resolution.reason}`
+                    );
+                    return [];
+                }
+
+                const jobs = outcome.jobs;
 
                 // Apply filter pipeline from portal config
                 const filtered = filterJobs(jobs, portalConfig);
@@ -346,19 +355,7 @@ export async function runOrchestrator(
         // Dedup + persist through standard pipeline
         for (const job of providerJobs) {
             recordJobExtracted();
-            const record: RawJobListing = {
-                title: job.title,
-                url: job.url,
-                company: job.company ?? 'Unknown Company',
-                description: job.description ?? '',
-                location: job.location,
-                salary: job.salary,
-                jobType: job.jobType,
-                experience: job.experience,
-                postedDate: job.postedAt ? new Date(job.postedAt).toISOString() : undefined,
-                source: job.source,
-                sourceTier: 'direct_crawl',
-            };
+            const record: RawJobListing = providerJobToRawListing(job);
 
             // Use saveJobFromSource for dedup + persistence
             const saved = await saveJobFromSource(record, dataset);

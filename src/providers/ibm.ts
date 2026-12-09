@@ -66,8 +66,13 @@ function parseIbmResponse(data: any, company: string): Job[] {
         jobs.push({
             title,
             url,
+            sourceJobId: item.id != null ? String(item.id) : undefined,
             company,
             location: workMode ? `${location} (${workMode})` : location,
+            locations: location ? [location] : [],
+            description: typeof item.description === 'string' ? item.description : '',
+            descriptionFormat: 'html',
+            remoteMode: /remote/i.test(String(workMode)) ? 'remote' : 'unknown',
             postedAt: item.postedDate
                 ? new Date(item.postedDate).getTime()
                 : undefined,
@@ -87,14 +92,9 @@ const provider: Provider = {
     id: 'ibm',
 
     detect(entry: ProviderEntry): ProviderEntry | null {
-        const name = (entry.name as string) ?? '';
-        if (
-            entry.provider === 'ibm' ||
-            name.toLowerCase().includes('ibm') ||
-            name.toLowerCase().includes('international business machines')
-        ) {
-            return { ...entry };
-        }
+        // Explicit selection only: a company whose display name merely contains
+        // "ibm" (for example "IBM Technologies India") is not IBM's job board.
+        if (entry.provider === 'ibm') return { ...entry };
         return null;
     },
 

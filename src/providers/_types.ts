@@ -7,6 +7,15 @@
  * Every provider module must export a default object conforming to Provider.
  */
 
+/** Compensation as reported by the source, annualised only when the source says so. */
+export interface JobCompensation {
+    annualMin: number | null;
+    annualMax: number | null;
+    currency: string | null;
+    period: 'year' | 'month' | 'week' | 'day' | 'hour' | 'unknown';
+    evidence: string | null;
+}
+
 /** Standardized job listing output. */
 export interface Job {
     title: string;
@@ -14,11 +23,20 @@ export interface Job {
     company?: string;
     location?: string;
     description?: string;
-    postedAt?: number; // epoch ms
+    descriptionFormat?: 'text' | 'html';
+    postedAt?: number; // epoch ms — the source's posting time, never its update time
+    updatedAt?: number; // epoch ms
     salary?: string;
     jobType?: string;
     experience?: string;
     source: string;
+    /** The source's own posting/requisition id, when the source provides one. */
+    sourceJobId?: string;
+    /** Applicant-facing application link, when it differs from `url`. */
+    applyUrl?: string;
+    remoteMode?: 'onsite' | 'hybrid' | 'remote' | 'unknown';
+    locations?: string[];
+    compensation?: JobCompensation;
 }
 
 /** Context passed to every provider.fetch() call. */
