@@ -44,7 +44,17 @@ Environment="PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=0"
 # ExecStart runs the compiled JavaScript (not ts-node) in production.
 # "npm run start:prod" calls "node dist/main.js" (faster, less RAM than ts-node).
 # We use the absolute path to node via the nvm shim for reliability.
+#
+# Type=simple (the default) for a long-running service. For a timer-driven
+# schedule (deploy/crawl-job.timer) switch this line to Type=oneshot: systemd
+# then treats a completed crawl as success rather than a stopped service.
 ExecStart=/home/crawl-job/.nvm/versions/node/v22.23.1/bin/node dist/main.js
+
+# ExecStartPre (below) is the read-only start guard. ExecStartPost runs once
+# the main process is up: the same probe the image and deploy.sh use, so a
+# broken deployment is marked failed instead of looking "active". With
+# CRAWL_JOB_HEALTHCHECK_DATA=1 it also judges the stored crawl health report.
+ExecStartPost=/home/crawl-job/.nvm/versions/node/v22.23.1/bin/node dist/healthcheck.js
 
 # ExecStartPre: verify the installed artifact before every start (Node version,
 # every declared dependency resolves, every command module exists). This is a

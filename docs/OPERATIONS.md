@@ -173,12 +173,66 @@ During headless run:
 
 ### Deployment Updates
 
-- `deploy/deploy.sh` - pull/build/restart flow for service user
+- `deploy/deploy.sh` - pull/build/restart flow for service user. It records the
+  commit that passed its health probe in `storage/deploy/last-known-good.json`,
+  written to a temp file and renamed so a half-written marker never points a
+  rollback at an unverified release.
 
-### Service Unit
+### Service Unit and Scheduling
 
 - `deploy/crawl-job.service` - systemd unit template
+- `deploy/crawl-job.timer` - daily scheduled run (`Persistent=true`, so a run
+  missed while the host was off happens once it is back). Install both files
+  together:
+
+  ```bash
+  sudo cp deploy/crawl-job.{service,timer} /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now crawl-job.timer
+  ```
+
+  For timer-driven runs, switch the unit to `Type=oneshot` so a finished crawl
+  is a success rather than a stopped service.
+
 - `deploy/env.production` - production env template
+
+### Health Probe
+
+One probe answers "is this installation and its last crawl healthy?" in the
+image (`HEALTHCHECK`), in compose, in the systemd unit (`ExecStartPost`) and
+after a deploy:
+
+```bash
+node dist/healthcheck.js                     # installation only
+CRAWL_JOB_HEALTHCHECK_DATA=1 node dist/healthcheck.js  # also judge the stored crawl report
+```
+
+Exit codes: `0` healthy, `1` unhealthy, `2` installation broken. Output is JSON
+so a scheduler can log the reason.
+
+### Checking the deployment before trusting it
+
+```bash
+npm run deploy:check    # node scripts/verify-deploy.mjs
+```
+
+It asserts the agreements that otherwise drift by eye: one Node version across
+`.nvmrc`, the Dockerfile and the unit; the same health probe in every path;
+every referenced file existing; `.dockerignore` not excluding build inputs; the
+timer catching up and naming a real unit; the deploy/rollback marker pairing;
+and no merge markers or double-encoded text in the deployment files.
+
+### Rolling back
+
+```bash
+sudo -u crawl-job bash deploy/rollback.sh --dry-run   # print the plan
+sudo -u crawl-job bash deploy/rollback.sh             # to the last verified release
+sudo -u crawl-job bash deploy/rollback.sh <commit>    # to a named commit
+```
+
+The working tree is parked on a `rollback-backup-<timestamp>` branch first, so a
+rollback cannot lose the release it replaced. Success means the probe passed,
+not that `systemctl restart` returned zero.
 
 ## 11. Recovery and Troubleshooting Playbook
 

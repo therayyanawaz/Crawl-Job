@@ -55,4 +55,10 @@ USER node
 # Fail the build early if the image cannot boot (no network or DB contacted).
 RUN node dist/utils/preflight.js
 
+# The same probe the host and the scheduler run, so "healthy" means one thing
+# everywhere. It checks the installation and, when CRAWL_JOB_HEALTHCHECK_DATA=1,
+# the stored crawl health report.
+HEALTHCHECK --interval=60s --timeout=20s --start-period=60s --retries=3 \
+    CMD node dist/healthcheck.js || exit 1
+
 ENTRYPOINT ["node", "dist/main.js"]

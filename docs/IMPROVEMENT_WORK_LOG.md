@@ -551,6 +551,25 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Budgets now come from measured stages, and a simulated benchmark can no longer pass as throughput evidence.
 - Proven: 405 passed with PostgreSQL; baseline written and reproducible.
 
+
+### 2026-12-09 — W45 (verified)
+
+- Added src/healthcheck.ts (compiled to dist/healthcheck.js): one probe used by the image HEALTHCHECK, docker-compose, the systemd unit (ExecStartPost), deploy.sh and rollback.sh. Exit 0 healthy, 1 unhealthy, 2 installation broken; JSON output names which check failed and why.
+- The probe separates the two questions it answers: the installation (preflight) is always checked; the stored crawl health report is judged only when CRAWL_JOB_HEALTHCHECK_DATA=1, because a fresh volume has no crawl to judge. It gates on the metrics snapshot rather than the report file, so a missing report cannot hide a critical crawl.
+- Added deploy/crawl-job.timer: a daily systemd timer with Persistent=true (a run missed while the host was off happens once it is back), randomized delay, and a note that timer-driven runs should install the unit as Type=oneshot.
+- deploy/deploy.sh now ends a deploy with the health probe and records the verified commit in storage/deploy/last-known-good.json (temp file + rename, previous commit carried forward), so a rollback has a release that was actually demonstrated to run.
+- Added deploy/rollback.sh: rolls back to the recorded release or a named commit, refuses when there is no target (exit 2), supports --dry-run, parks the working tree on a rollback-backup-<timestamp> branch before switching, rebuilds, restarts and only reports success if the probe passes.
+- Added scripts/verify-deploy.mjs (`npm run deploy:check`) and a CI step: asserts one Node version across .nvmrc/Dockerfile/unit/engines, the same health probe in every path, every referenced file existing, .dockerignore not excluding build inputs, the timer catching up and naming a real unit, the deploy/rollback marker pairing, and no merge markers or double-encoded text in deployment files.
+- docs/OPERATIONS.md now documents the probe, scheduling, the deploy check and the rollback procedure instead of listing the assets only.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 411 passed, 0 failed, 0 skipped across 60 suites; tsc=0.
+- deploymentReproducibility suite (6): the checked-in deployment passes six-plus agreements; a Node version bumped only in the Dockerfile is caught and named; the probe passes a healthy install, refuses to judge a crawl it was not asked about, and returns critical/exit 1 for a stored snapshot with a 5% success rate (the first version of the probe wrongly reported that crawl healthy); the timer is Persistent and names a real unit; a deploy writes its marker atomically only after the probe and a rollback with no target exits 2 with an explanation; OPERATIONS.md mentions the timer, deploy:check, rollback.sh and the probe.
+- bash -n passes on deploy.sh and rollback.sh; `npm run deploy:check` reports 7 agreements; the workflow checker still passes.
+
+- One health probe for image, host and scheduler; a timer that catches up; a rollback to the last verified release.
+- Proven locally: 411 passed with PostgreSQL, 7 deployment agreements hold.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

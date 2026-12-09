@@ -26,6 +26,7 @@
     "ci:check": "node scripts/check-workflows.mjs",
     "perf:measure": "node scripts/measure-performance.mjs",
     "perf:update": "node scripts/measure-performance.mjs --update",
+    "deploy:check": "node scripts/verify-deploy.mjs",
     "test": "npm run build && node tests/run.mjs",
     "test:verbose": "npm run build && node tests/run.mjs --verbose",
     "test:watch": "node --watch tests/run.mjs",

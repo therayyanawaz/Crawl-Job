@@ -218,6 +218,27 @@ else
     info "Current memory (RSS): ${RSS_MB} MB"
 fi
 
+# The installed artifact must answer the same probe the container does; a
+# service that is "active" but cannot run the code is not a successful deploy.
+if node "${PROJECT_DIR}/dist/healthcheck.js" >/dev/null 2>&1; then
+    success "Health probe passed."
+else
+    error "Health probe failed. Inspect: node ${PROJECT_DIR}/dist/healthcheck.js"
+fi
+
+# Record the commit that is known to work, so a later deploy has somewhere to
+# return to. Written to a temp file and renamed: a half-written marker would
+# point a rollback at a release that was never verified.
+MARKER_DIR="${PROJECT_DIR}/storage/deploy"
+mkdir -p "$MARKER_DIR"
+CURRENT_COMMIT=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
+PREVIOUS_COMMIT=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1] + '/last-known-good.json','utf8')).commit)}catch{console.log('')}" "$MARKER_DIR" 2>/dev/null || echo "")
+printf '{\n  "commit": "%s",\n  "previousCommit": "%s",\n  "verifiedAt": "%s",\n  "nodeVersion": "%s",\n  "deployedBy": "%s"\n}\n' \
+    "$CURRENT_COMMIT" "$PREVIOUS_COMMIT" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(node --version)" "$(whoami)" \
+    > "${MARKER_DIR}/last-known-good.json.tmp"
+mv "${MARKER_DIR}/last-known-good.json.tmp" "${MARKER_DIR}/last-known-good.json"
+info "Recorded last known good commit: ${CURRENT_COMMIT}"
+
 # ─── Step 8: Summary ──────────────────────────────────────────────────────────
 
 step "8. Deploy summary"

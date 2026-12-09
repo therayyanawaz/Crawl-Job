@@ -1,0 +1,27 @@
+[Unit]
+# W45 — scheduled runs for hosts that want a crawl a day rather than a
+# permanently running process. Install next to crawl-job.service:
+#
+#   sudo cp deploy/crawl-job.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now crawl-job.timer
+#
+# Persistent=true is the part that makes a missed run recoverable: if the
+# machine was off at the scheduled time, systemd runs the crawl once it is back.
+#
+# Note the type the service is installed with: for a timer, the unit should be
+# Type=oneshot with the crawl as ExecStart, so systemd can tell "finished"
+# from "still running". deploy/crawl-job.service documents that switch.
+Description=Schedule Crawl-Job runs
+Documentation=file:///opt/crawl-job/docs/OPERATIONS.md
+
+[Timer]
+# A fixed daily slot, spread by up to 15 minutes so a fleet of hosts does not
+# hit the job boards at the same second.
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=crawl-job.service
+
+[Install]
+WantedBy=timers.target
