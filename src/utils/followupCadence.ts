@@ -19,6 +19,7 @@
  *   CRAWL_JOB_TRACKER_DIR  — project root for template/profile lookups
  */
 
+import { clampDueDate, resolveDueDate, summarizeSources, type DueDateResolution, type DueDateSource } from './dueDatePolicy.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import * as yaml from 'js-yaml';
@@ -42,6 +43,7 @@ export interface TrackerEntry {
     pdf: string;
     report: string;
     notes: string;
+    statusEvents?: { status: string; date: string }[];
 }
 
 export interface FollowupEntry {
@@ -86,6 +88,10 @@ export interface CadenceEntry {
     urgency: 'urgent' | 'overdue' | 'waiting' | 'cold';
     nextFollowupDate: string | null;
     daysUntilNext: number | null;
+    /** Which evidence the deadline was computed from (W34). */
+    dueDateSource: DueDateSource | null;
+    /** Set when the evidence disagrees with the tracker row. */
+    dueDateEvidence: string | null;
 }
 
 export interface CadenceResult {
@@ -97,6 +103,7 @@ export interface CadenceResult {
         urgent: number;
         cold: number;
         waiting: number;
+        dueDateSources: Record<DueDateSource | 'none', number>;
     };
     entries: CadenceEntry[];
     cadenceConfig: CadenceConfig;
@@ -343,6 +350,7 @@ export function analyzeCadence(options: { profilePath?: string; appliedDays?: st
                 urgent: 0,
                 cold: 0,
                 waiting: 0,
+                dueDateSources: { note: 0, 'status-event': 0, 'tracker-row': 0, none: 0 },
             },
             entries: [],
             cadenceConfig: resolveCadenceConfig(options),
@@ -361,15 +369,22 @@ export function analyzeCadence(options: { profilePath?: string; appliedDays?: st
 
     const now = today();
     const entries: CadenceEntry[] = [];
+    const dueDateEvidence: DueDateResolution[] = [];
 
     for (const app of apps) {
         const normalized = normalizeStatus(app.status);
         if (!ACTIONABLE_STATUSES.includes(normalized)) continue;
 
-        // Prefer the "Applied YYYY-MM-DD" date from notes; fall back to the column.
-        const appliedDate = parseAppliedDate(app.notes) || app.date;
-        const appDate = parseDate(appliedDate);
-        if (!appDate) continue;
+        // W34: one due-date policy — recorded application evidence first, the
+        // tracker row only as a last resort.
+        const resolution = resolveDueDate(
+            { date: app.date, notes: app.notes, statusEvents: app.statusEvents ?? [] },
+            (status) => ACTIONABLE_STATUSES.includes(normalizeStatus(status)),
+        );
+        const appliedDate = resolution.appliedDate;
+        const appDate = appliedDate ? parseDate(appliedDate) : null;
+        if (!appDate || !appliedDate) continue;
+        dueDateEvidence.push(resolution);
 
         const daysSinceApp = daysBetween(appDate, now);
         const appFollowups = followupsByApp.get(app.num) || [];
@@ -386,7 +401,10 @@ export function analyzeCadence(options: { profilePath?: string; appliedDays?: st
         }
 
         const urgency = computeUrgency(normalized, daysSinceApp, daysSinceLastFollowup, followupCount, cadence);
-        const nextFollowupDate = computeNextFollowupDate(normalized, appliedDate, lastFollowupDate, followupCount, cadence);
+        const nextFollowupDate = clampDueDate(
+            computeNextFollowupDate(normalized, appliedDate, lastFollowupDate, followupCount, cadence),
+            appliedDate,
+        );
         const nextDate = nextFollowupDate ? parseDate(nextFollowupDate) : null;
         const daysUntilNext = nextDate ? daysBetween(now, nextDate) : null;
 
@@ -410,6 +428,8 @@ export function analyzeCadence(options: { profilePath?: string; appliedDays?: st
             urgency,
             nextFollowupDate,
             daysUntilNext,
+            dueDateSource: resolution.source,
+            dueDateEvidence: resolution.evidenceNote,
         });
     }
 
@@ -426,6 +446,7 @@ export function analyzeCadence(options: { profilePath?: string; appliedDays?: st
             urgent: entries.filter(e => e.urgency === 'urgent').length,
             cold: entries.filter(e => e.urgency === 'cold').length,
             waiting: entries.filter(e => e.urgency === 'waiting').length,
+            dueDateSources: summarizeSources(dueDateEvidence),
         },
         entries,
         cadenceConfig: cadence,

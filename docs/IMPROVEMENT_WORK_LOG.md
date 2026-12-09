@@ -361,6 +361,21 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Report numbers are allocated atomically with their file; references resolve or fail loudly.
 - Proven: 341 passed with PostgreSQL.
 
+
+### 2026-12-09 — W34 (verified)
+
+- Added src/utils/dueDatePolicy.ts: one resolution order for 'when was this actually applied' — the earliest recorded `applied YYYY-MM-DD` note, then the status-history event that entered an actionable state, and only then the tracker row date.
+- resolveDueDate() returns the date *and* its source, plus an explicit evidence note when the chosen evidence disagrees with the tracker row, so a deadline can be explained rather than asserted.
+- clampDueDate() prevents a follow-up from being scheduled before the application that triggers it.
+- followupCadence.ts now resolves every deadline through the policy, records dueDateSource/dueDateEvidence per entry, reports dueDateSources counts in the summary metadata, and no longer uses the old `note || row date` shortcut.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 348 passed, 0 failed, 0 skipped across 49 suites; tsc=0.
+- dueDatePolicy suite (7): the note beats the row date and the disagreement is reported; a status event is used when there is no note; the earliest of several application attempts wins; without evidence the row is used and the source says so, malformed dates yield none; a due date never precedes its application date; two rows written the same day no longer share a deadline; source guard that the cadence engine uses the policy and clamping.
+
+- Follow-up deadlines come from recorded evidence with a stated source, not silently from a row date.
+- Proven: 348 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the
