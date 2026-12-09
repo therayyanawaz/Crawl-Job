@@ -126,6 +126,14 @@ export const MIGRATIONS: Migration[] = [
             `CREATE INDEX IF NOT EXISTS idx_jobs_remote_mode ON jobs(remote_mode);`,
         ].join('\n'),
     },
+    {
+        id: '0004_liveness_schedule',
+        description: 'W36: per-row liveness re-check schedule so transient verdicts retry soon',
+        sql: [
+            `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS next_check_at TIMESTAMPTZ;`,
+            `CREATE INDEX IF NOT EXISTS idx_jobs_next_check ON jobs(next_check_at NULLS FIRST);`,
+        ].join('\n'),
+    },
 ];
 
 export function migrationChecksum(sql: string): string {

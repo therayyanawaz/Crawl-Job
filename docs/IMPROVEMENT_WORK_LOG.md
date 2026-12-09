@@ -391,6 +391,22 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - A scan commits once, idempotently, and reports what it wrote.
 - Proven: 354 passed with PostgreSQL.
 
+
+### 2026-12-09 — W36 (verified)
+
+- Added src/utils/livenessPolicy.ts: identity/apply-route checks, a retry schedule, and a coverage summary — pure functions so the checker cannot drift from the policy.
+- A page that loads but redirected to the board index/search page, or no longer names the posting's title tokens, is now `uncertain` rather than `live`; identity can never upgrade a verdict into `expired`, so an unmatched page never closes a record.
+- reverifyStaleJobs passes the expected title/company into the check and evaluates identity before storing a verdict.
+- Retries are scheduled per row: transient verdicts (429, 5xx, challenge, inconclusive) retry in hours with doubling backoff, live rows after ~14 days, closed rows after ~30, instead of every row waiting the full weekly window. The schedule persists in a new next_check_at column (migration 0004) and drives both selection and ordering.
+- The liveness report now states verification coverage — verified/never verified/stale counts and the verified window — so a batch run cannot be read as a full corpus sweep.
+
+**Tests**
+- Full suite with scratch PostgreSQL: 360 passed, 0 failed, 0 skipped across 51 suites; tsc=0; migration 0004 applied to the scratch DB.
+- livenessPolicy suite (6): a board-index redirect demotes a live verdict to uncertain; identity never rewrites expired/challenge/uncertain into a closure and never downgrades a matching page; a matching page stays live while a missing expectation is 'unknown'; a 429 or challenge retries sooner than a live recheck while closed rows wait longer, backoff grows and is capped, and a fresh failure does not inherit a stale backoff; the coverage summary cannot imply a full sweep and an empty corpus is reported as such; source guard that the checker never DELETEs, applies identity, persists next_check_at and states coverage.
+
+- Liveness closes only on positive evidence, retries on a schedule, and reports its own coverage.
+- Proven: 360 passed with PostgreSQL; migration 0004 applied.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

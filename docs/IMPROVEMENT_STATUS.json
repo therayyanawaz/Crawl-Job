@@ -1289,7 +1289,7 @@
     {
       "task_id": "W36",
       "title": "Implement evidence-based, non-destructive liveness",
-      "status": "in_progress",
+      "status": "verified",
       "finding_ids": [
         "OPS-31",
         "OPS-32",
@@ -1300,24 +1300,28 @@
         "W10"
       ],
       "changes": [
-        "429 and 5xx are classified as rate_limited/unavailable and can never close a record; 503 is now correctly 'uncertain' (the previous >=500 branch made the dedicated 503 handling unreachable) and a 503 carrying challenge markers is bot_challenge.",
-        "Expiry is a soft close: liveness_status/closed_at/closure_reason, no DELETE FROM jobs.",
-        "livenessUpdateStatement makes persistence assertable: a later live observation reopens the row (closed_at = NULL, closure_reason = NULL); transient verdicts never touch the closure columns.",
-        "Migration adds closed_at and closure_reason plus an index."
+        "Added src/utils/livenessPolicy.ts: identity/apply-route checks, a retry schedule, and a coverage summary — pure functions so the checker cannot drift from the policy.",
+        "A page that loads but redirected to the board index/search page, or no longer names the posting's title tokens, is now `uncertain` rather than `live`; identity can never upgrade a verdict into `expired`, so an unmatched page never closes a record.",
+        "reverifyStaleJobs passes the expected title/company into the check and evaluates identity before storing a verdict.",
+        "Retries are scheduled per row: transient verdicts (429, 5xx, challenge, inconclusive) retry in hours with doubling backoff, live rows after ~14 days, closed rows after ~30, instead of every row waiting the full weekly window. The schedule persists in a new next_check_at column (migration 0004) and drives both selection and ordering.",
+        "The liveness report now states verification coverage — verified/never verified/stale counts and the verified window — so a batch run cannot be read as a full corpus sweep."
       ],
       "tests": [
-        "node tests/run.mjs -> liveness classification tests pass (429/503/500/504/404/403)",
-        "node tests/run.mjs -> reopen/transient test: live clears closure, expiry keeps the first closed_at, transient statuses never write closure",
-        "node tests/run.mjs -> no-DELETE source scan passes"
+        "Full suite with scratch PostgreSQL: 360 passed, 0 failed, 0 skipped across 51 suites; tsc=0; migration 0004 applied to the scratch DB.",
+        "livenessPolicy suite (6): a board-index redirect demotes a live verdict to uncertain; identity never rewrites expired/challenge/uncertain into a closure and never downgrades a matching page; a matching page stays live while a missing expectation is 'unknown'; a 429 or challenge retries sooner than a live recheck while closed rows wait longer, backoff grows and is capped, and a fresh failure does not inherit a stale backoff; the coverage summary cannot imply a full sweep and an empty corpus is reported as such; source guard that the checker never DELETEs, applies identity, persists next_check_at and states coverage."
       ],
       "evidence_paths": [
+        "src/utils/livenessPolicy.ts",
         "src/utils/livenessChecker.ts",
-        "src/db/migrate.ts",
-        "tests/containment.spec.js"
+        "src/db/migrations.ts",
+        "tests/livenessPolicy.spec.js"
       ],
       "commit": "346981eafea2384e09c96c85b2ec823542c25463",
-      "blockers": [],
-      "next_action": "Add HEAD->GET confirmation and identity/apply-route checks, separate retry scheduling, and report freshness so a sample cannot imply a full corpus check."
+      "blockers": [
+        "Identity matching is token-coverage on the fetched HTML/text; JS-rendered boards that need Playwright still rely on the existing headed fallback path, which does not yet pass identity expectations through."
+      ],
+      "next_action": "W37.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W37",
@@ -1591,8 +1595,8 @@
   "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 35,
-    "in_progress": 3,
+    "verified": 36,
+    "in_progress": 2,
     "pending": 10,
     "total": 48
   }

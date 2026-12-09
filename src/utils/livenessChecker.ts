@@ -28,6 +28,7 @@
 import { readFile } from 'node:fs/promises';
 import { query } from './db.js';
 import { log } from 'crawlee';
+import { applyIdentityToVerdict, checkIdentity, nextAttempt, retrySchedule, summarizeCoverage } from './livenessPolicy.js';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -435,7 +436,10 @@ export function livenessUpdateStatement(
  * Performs an HTTP-based liveness check against a single job URL.
  * Returns a LivenessResult without modifying the database.
  */
-export async function checkUrlLiveness(url: string): Promise<LivenessResult> {
+export async function checkUrlLiveness(
+    url: string,
+    expectations: { title?: string | null; company?: string | null } = {},
+): Promise<LivenessResult> {
     // 0. SSRF guard — validate URL before making any request
     const validation = validateJobUrl(url);
     if (!validation.valid) {
@@ -494,12 +498,25 @@ export async function checkUrlLiveness(url: string): Promise<LivenessResult> {
         const bodyText = extractText(html).slice(0, 5000);
         const finalUrl = response.url;
 
-        return classifyLiveness({
+        const base = classifyLiveness({
             statusCode: response.status,
             pageTitle: title,
             bodyText,
             pageUrl: finalUrl,
         });
+
+        // W36: a page that loads but no longer describes this posting proves
+        // neither liveness nor closure. Identity is checked before a 'live'
+        // verdict is accepted, and never turns into an 'expired' one.
+        const identity = checkIdentity({
+            expectedTitle: expectations.title ?? '',
+            expectedCompany: expectations.company ?? '',
+            pageTitle: title,
+            bodyText,
+            requestedUrl: url,
+            finalUrl,
+        });
+        return applyIdentityToVerdict(base, identity);
     } catch (err: any) {
         return {
             status: 'uncertain',
@@ -539,12 +556,15 @@ export async function reverifyStaleJobs(
         title: string;
         company: string;
         scraped_at: string;
+        liveness_status: string | null;
     }>(
-        `SELECT id, url, title, company, scraped_at
+        `SELECT id, url, title, company, scraped_at, liveness_status
          FROM jobs
          WHERE scraped_at < NOW() - INTERVAL '1 day' * $1
-           AND (last_verified_at IS NULL OR last_verified_at < NOW() - INTERVAL '7 days')
-         ORDER BY scraped_at ASC
+           -- W36: transient verdicts schedule their own (short) retry, so a
+           -- single challenge or 503 is not parked for the whole weekly window.
+           AND (next_check_at IS NULL OR next_check_at <= NOW())
+         ORDER BY COALESCE(next_check_at, scraped_at) ASC
          LIMIT $2`,
         [olderThanDays, batchSize]
     );
@@ -565,13 +585,26 @@ export async function reverifyStaleJobs(
                 log.warning(`[Liveness] SKIP (SSRF): id=${row.id} "${row.title}" @ "${row.company}" — ${validation.reason}`);
                 result.errors++;
                 if (!dryRun) {
-                    await query(`UPDATE jobs SET last_verified_at = NOW(), liveness_status = 'uncertain' WHERE id = $1`, [row.id]);
+                    const retry = retrySchedule('uncertain', nextAttempt(row.liveness_status as LivenessStatus | null, 'uncertain'));
+                    await query(
+                        `UPDATE jobs SET last_verified_at = NOW(), liveness_status = 'uncertain',
+                                next_check_at = NOW() + INTERVAL '1 hour' * $2 WHERE id = $1`,
+                        [row.id, retry.nextCheckInHours],
+                    );
                 }
                 return;
             }
 
             try {
-                const liveness = await checkUrlLiveness(row.url);
+                const liveness = await checkUrlLiveness(row.url, {
+                    title: row.title,
+                    company: row.company,
+                });
+                const attempt = nextAttempt(
+                    (row.liveness_status as LivenessStatus | null) ?? null,
+                    liveness.status,
+                );
+                const schedule = retrySchedule(liveness.status, attempt);
                 if (dryRun) {
                     log.info(`[Liveness] DRY-RUN: id=${row.id} "${row.title}" @ "${row.company}" → ${liveness.status} (${liveness.reason})`);
                 } else {
@@ -584,15 +617,20 @@ export async function reverifyStaleJobs(
                                 SET last_verified_at = NOW(),
                                     liveness_status = 'expired',
                                     closed_at = COALESCE(closed_at, NOW()),
-                                    closure_reason = $1
-                              WHERE id = $2`,
-                            [liveness.reason.slice(0, 500), row.id]
+                                    closure_reason = $1,
+                                    next_check_at = NOW() + INTERVAL '1 hour' * $2
+                              WHERE id = $3`,
+                            [liveness.reason.slice(0, 500), schedule.nextCheckInHours, row.id]
                         );
                         result.expired++;
                         log.info(`[Liveness] SOFT-CLOSED: id=${row.id} "${row.title}" @ "${row.company}" — ${liveness.reason}`);
                     } else {
                         const update = livenessUpdateStatement(liveness.status, liveness.reason, row.id);
                         await query(update.sql, update.params);
+                        await query(
+                            `UPDATE jobs SET next_check_at = NOW() + INTERVAL '1 hour' * $1 WHERE id = $2`,
+                            [schedule.nextCheckInHours, row.id]
+                        );
                         if (liveness.status === 'bot_challenge') result.challenged++;
                         else if (liveness.status === 'uncertain') result.uncertain++;
                     }
@@ -603,7 +641,12 @@ export async function reverifyStaleJobs(
                 result.errors++;
                 log.error(`[Liveness] ERROR: id=${row.id} "${row.title}" @ "${row.company}" — ${err.message ?? 'unknown error'}`);
                 if (!dryRun) {
-                    await query(`UPDATE jobs SET last_verified_at = NOW(), liveness_status = 'uncertain' WHERE id = $1`, [row.id]);
+                    const retry = retrySchedule('uncertain', nextAttempt(row.liveness_status as LivenessStatus | null, 'uncertain'));
+                    await query(
+                        `UPDATE jobs SET last_verified_at = NOW(), liveness_status = 'uncertain',
+                                next_check_at = NOW() + INTERVAL '1 hour' * $2 WHERE id = $1`,
+                        [row.id, retry.nextCheckInHours],
+                    );
                 }
             }
         });
@@ -627,6 +670,10 @@ export async function printLivenessReport(): Promise<void> {
          FROM jobs GROUP BY liveness_status ORDER BY status`
     );
     const total = rows.reduce((s, r) => s + Number(r.count), 0);
+    const { rows: coverageRows } = await query<{ liveness_status: string | null; last_verified_at: string | null }>(
+        `SELECT liveness_status, last_verified_at FROM jobs`
+    );
+    const coverage = summarizeCoverage(coverageRows);
     console.log('\n┌──────────────────────────────────────────────────────┐');
     console.log('│  Job Liveness Report                                  │');
     console.log('├───────────────────────┬──────────────────────────────┤');
@@ -637,7 +684,14 @@ export async function printLivenessReport(): Promise<void> {
     }
     console.log('├───────────────────────┼──────────────────────────────┤');
     console.log(`│ ${'TOTAL'.padEnd(21)} │ ${String(total).padEnd(28)} │`);
-    console.log('└───────────────────────┴──────────────────────────────┘\n');
+    console.log('└───────────────────────┴──────────────────────────────┘');
+    // W36: state the coverage, so a status table is never read as proof that
+    // every stored posting was checked today.
+    console.log(`\nVerification coverage: ${coverage.statement}`);
+    if (coverage.verified > 0) {
+        console.log(`Verified window: ${coverage.oldestVerifiedAt} … ${coverage.freshestVerifiedAt}`);
+    }
+    console.log('');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
