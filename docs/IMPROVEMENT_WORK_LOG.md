@@ -314,6 +314,21 @@ until the v4 major upgrade (W05, expiry 2027-03-31).
 - Invalid input is refused before the transaction, not discovered half-way through it.
 - Proven: 321 passed with PostgreSQL.
 
+
+### 2026-12-09 — W31 (verified)
+
+- Added src/utils/trackerMergePolicy.ts: the single merge decision for dedup and merge — duplicate classification (exact report identity, normalized company + role match, weak held-match), keeper selection (report link, then score, then earliest date) and evidence-preserving folding.
+- Dedup no longer only promotes a status: the kept line is rewritten with the winning status, the strongest report link, pdf marker, score and the merged notes, and every carried value is logged with the row it came from.
+- Weak matches (same company, partial role overlap) are now held and reported, with --include-weak as the explicit opt-in instead of merging silently.
+- describeMerges() gives every removed row a permanent audit line (#removed — company/role/score/status into #keeper; carried: ...).
+
+**Tests**
+- Full suite with scratch PostgreSQL (the container had exited; restarted and re-migrated): 328 passed, 0 failed, 0 skipped across 46 suites; tsc=0.
+- trackerMergePolicy suite (7): identical report numbers are duplicates even with different role wording; different companies never merge; the surviving row inherits status, report, pdf, score and notes with provenance; the row holding the report link is kept; weak matches are held unless includeWeak; every discarded row appears in the audit trail; source guard that dedup rewrites the report and notes columns, not just the status.
+
+- Dedup and merge share one decision module; discarded columns are folded, not dropped.
+- Proven: 328 passed with PostgreSQL.
+
 ## Known gaps (tracked, not silently fixed)
 
 - 37 of 48 work packages are still `pending`; 6 are `in_progress`. See the

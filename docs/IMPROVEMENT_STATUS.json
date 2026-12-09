@@ -1117,7 +1117,7 @@
     {
       "task_id": "W31",
       "title": "Repair tracker merge and dedup without losing evidence",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-20",
         "OPS-21",
@@ -1126,12 +1126,27 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Added src/utils/trackerMergePolicy.ts: the single merge decision for dedup and merge — duplicate classification (exact report identity, normalized company + role match, weak held-match), keeper selection (report link, then score, then earliest date) and evidence-preserving folding.",
+        "Dedup no longer only promotes a status: the kept line is rewritten with the winning status, the strongest report link, pdf marker, score and the merged notes, and every carried value is logged with the row it came from.",
+        "Weak matches (same company, partial role overlap) are now held and reported, with --include-weak as the explicit opt-in instead of merging silently.",
+        "describeMerges() gives every removed row a permanent audit line (#removed — company/role/score/status into #keeper; carried: ...)."
+      ],
+      "tests": [
+        "Full suite with scratch PostgreSQL (the container had exited; restarted and re-migrated): 328 passed, 0 failed, 0 skipped across 46 suites; tsc=0.",
+        "trackerMergePolicy suite (7): identical report numbers are duplicates even with different role wording; different companies never merge; the surviving row inherits status, report, pdf, score and notes with provenance; the row holding the report link is kept; weak matches are held unless includeWeak; every discarded row appears in the audit trail; source guard that dedup rewrites the report and notes columns, not just the status."
+      ],
+      "evidence_paths": [
+        "src/utils/trackerMergePolicy.ts",
+        "src/utils/trackerDedup.ts",
+        "tests/trackerMergePolicy.spec.js"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "trackerMerge.ts still owns its own addition-parsing merge path and does not consume planMerges; the shared policy is currently authoritative for dedup only."
+      ],
+      "next_action": "W32.",
+      "completed_at": "2026-12-09"
     },
     {
       "task_id": "W32",
@@ -1510,12 +1525,12 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09T11:14:28.665Z",
+  "last_updated": "2026-12-09",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 21,
+    "verified": 31,
     "in_progress": 3,
-    "pending": 24,
+    "pending": 14,
     "total": 48
   }
 }

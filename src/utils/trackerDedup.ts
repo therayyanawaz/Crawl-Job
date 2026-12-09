@@ -4,9 +4,9 @@
  * Remove duplicate entries from applications.md.
  * Ported from career-ops/dedup-tracker.mjs.
  *
- * Groups by normalized company + fuzzy role match.
- * Keeps entry with highest score. If discarded entry had more advanced status,
- * preserves that status. Merges notes.
+ * The merge decision lives in trackerMergePolicy (W31): the strongest row is
+ * kept and everything the discarded rows carried — status, report, pdf, score
+ * and notes — is folded into it and logged, so no evidence is lost.
  *
  * Commands:
  *   tracker dedup [--dry-run]
@@ -18,6 +18,7 @@
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { roleFuzzyMatch } from './roleMatcher.js';
+import { describeMerges, planMerges, type MergeCandidate } from './trackerMergePolicy.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
 
@@ -196,63 +197,44 @@ export async function dedupTracker(args: string[] = []): Promise<void> {
     const linesToRemove = new Set<number>();
     const protectedFuzzyPairs = new Set<string>();
 
-    for (const [, companyEntries] of groups) {
-        if (companyEntries.length < 2) continue;
+    // W31: the merge decision (which row wins, what it inherits) lives in
+    // trackerMergePolicy so dedup and merge cannot disagree about it.
+    const candidates: MergeCandidate[] = entries.map((e) => ({
+        num: e.num,
+        date: e.date,
+        company: e.company,
+        role: e.role,
+        score: e.score,
+        status: e.status,
+        pdf: e.pdf,
+        report: e.report,
+        notes: e.notes,
+    }));
+    const byNum = new Map(entries.map((e) => [e.num, e]));
+    const { outcomes, held } = planMerges(candidates);
 
-        const processed = new Set<number>();
-        for (let i = 0; i < companyEntries.length; i++) {
-            if (processed.has(i)) continue;
-            const cluster: TrackerEntry[] = [companyEntries[i]];
-            processed.add(i);
-
-            for (let j = i + 1; j < companyEntries.length; j++) {
-                if (processed.has(j)) continue;
-                if (roleMatch(companyEntries[i], companyEntries[j], protectedFuzzyPairs)) {
-                    cluster.push(companyEntries[j]);
-                    processed.add(j);
-                }
-            }
-
-            if (cluster.length < 2) continue;
-
-            // Keep the one with highest score
-            cluster.sort((a, b) => parseScore(b.score) - parseScore(a.score));
-            const keeper = cluster[0];
-
-            // Check if any removed entry has more advanced status
-            let bestStatusRank = statusRank(keeper.status);
-            let bestStatus = keeper.status;
-            for (let k = 1; k < cluster.length; k++) {
-                const rank = statusRank(cluster[k].status);
-                if (rank > bestStatusRank) {
-                    bestStatusRank = rank;
-                    bestStatus = cluster[k].status;
-                }
-            }
-
-            // Update keeper's status if a removed entry had a more advanced one
-            if (bestStatus !== keeper.status) {
-                const lineIdx = keeper.lineIdx;
-                if (lineIdx !== undefined) {
-                    const parts = lines[lineIdx].split('|').map(s => s.trim());
-                    parts[6] = bestStatus;
-                    lines[lineIdx] = rebuildRow(parts);
-                    const promotedFrom = cluster.find(e => e.status === bestStatus)?.num;
-                    console.log(`  📝 #${keeper.num}: status promoted to "${bestStatus}" (from #${promotedFrom})`);
-                }
-            }
-
-            // Remove duplicates
-            for (let k = 1; k < cluster.length; k++) {
-                const dup = cluster[k];
-                const lineIdx = dup.lineIdx;
-                if (lineIdx !== undefined) {
-                    linesToRemove.add(lineIdx);
-                    removed++;
-                    console.log(`🗑️  Remove #${dup.num} (${dup.company} — ${dup.role}, ${dup.score}) → kept #${keeper.num} (${keeper.score})`);
-                }
-            }
+    for (const outcome of outcomes) {
+        const keeperEntry = byNum.get(outcome.keeper.num);
+        if (!keeperEntry || keeperEntry.lineIdx === undefined) continue;
+        const parts = lines[keeperEntry.lineIdx].split('|').map((x) => x.trim());
+        parts[2] = outcome.keeper.date;
+        parts[5] = outcome.keeper.score;
+        parts[6] = outcome.keeper.status;
+        parts[7] = outcome.keeper.pdf;
+        parts[8] = outcome.keeper.report;
+        parts[9] = outcome.keeper.notes;
+        lines[keeperEntry.lineIdx] = rebuildRow(parts);
+        for (const line of describeMerges([outcome])) console.log(`  📝 ${line}`);
+        for (const dup of outcome.merged) {
+            const dupEntry = byNum.get(dup.num);
+            if (dupEntry?.lineIdx === undefined) continue;
+            linesToRemove.add(dupEntry.lineIdx);
+            removed++;
+            console.log(`  🗑️  Remove #${dup.num} (${dup.company} — ${dup.role}, ${dup.score})`);
         }
+    }
+    for (const h of held) {
+        console.log(`  ⏸️  Held #${h.a}/#${h.b}: possible duplicate (${h.reason}) — re-run with --include-weak to merge`);
     }
 
     // Remove lines in reverse order to preserve indices
