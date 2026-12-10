@@ -3,7 +3,8 @@ import chalk from "chalk";
 import inquirer from "inquirer";
 import ora from "ora";
 import { getProviderById } from "../data/providers.js";
-import { exportEnvSnippet, getProviderApiKey, getSelectedConfig } from "../utils/config.js";
+import { exportEnvSnippet, getCustomServerSettings, getProviderApiKey, getSelectedConfig } from "../utils/config.js";
+import { normalizeCustomStyle } from "../utils/custom.js";
 
 function isEnvFileIgnored(gitignoreContent: string): boolean {
   const ignoredEntries = gitignoreContent
@@ -29,15 +30,37 @@ export async function runExportCommand(profile: string): Promise<void> {
       return;
     }
 
+    const isCustom = provider.id === "custom";
     const apiKey = provider.authType === "api_key" ? await getProviderApiKey(provider.id, profile) : null;
 
-    if (provider.authType === "api_key" && !apiKey) {
+    // The custom provider key is optional (local servers). A missing key
+    // there is not an error; a missing key anywhere else is.
+    if (provider.authType === "api_key" && !isCustom && !apiKey) {
       console.log(chalk.red(`No saved API key found for ${provider.label} in profile "${profile}".`));
       return;
     }
 
+    const extraEntries: Array<[string, string]> = [];
+    if (isCustom) {
+      const settings = getCustomServerSettings(profile);
+      if (!settings) {
+        console.log(
+          chalk.red(
+            "No custom-server settings saved for this profile. Run the interactive setup for the custom provider first."
+          )
+        );
+        return;
+      }
+      const style = normalizeCustomStyle(settings.apiStyle);
+      if (!style) {
+        console.log(chalk.red(`Saved custom style "${settings.apiStyle}" is not valid. Use "openai" or "anthropic".`));
+        return;
+      }
+      extraEntries.push(["CUSTOM_BASE_URL", settings.baseUrl], ["CUSTOM_API_STYLE", style]);
+    }
+
     const spinner = ora("Exporting configuration to .env.modelselect...").start();
-    const outputPath = exportEnvSnippet(selected.modelId, provider.authEnvVar, apiKey);
+    const outputPath = exportEnvSnippet(selected.modelId, provider.authEnvVar, apiKey, { extraEntries });
     spinner.succeed(`Exported configuration to ${outputPath}`);
 
     const gitignorePath = `${process.cwd()}/.gitignore`;

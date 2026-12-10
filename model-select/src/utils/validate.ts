@@ -1,5 +1,6 @@
 import { getProviderById } from "../data/providers.js";
 import { readSubscriptionTokens } from "./subscription.js";
+import { customModelsHeaders, customModelsUrl, type CustomServerConfig } from "./custom.js";
 
 export type ValidationState =
   | "verified"
@@ -91,6 +92,42 @@ const VALIDATION_CONFIG: Record<string, ValidationRequestConfig> = {
   }
 };
 
+/**
+ * Validates a key against a custom server: asks the server's own model list
+ * address with the server's own auth. A 200 means the key was accepted.
+ */
+export async function validateCustomServerKey(
+  server: CustomServerConfig,
+  fetchImpl: typeof fetch = fetch
+): Promise<ApiKeyValidationResult> {
+  const baseUrl = server.baseUrl.trim();
+  if (!baseUrl) {
+    return { state: "rejected", valid: false, message: "✘ No base URL was given for the custom server" };
+  }
+  if (!server.apiKey) {
+    return { state: "not_required", valid: true, message: "No key given for the custom server; nothing to verify" };
+  }
+
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => abortController.abort(), 5000);
+  try {
+    const response = await fetchImpl(customModelsUrl(baseUrl, server.style), {
+      method: "GET",
+      headers: customModelsHeaders(server),
+      signal: abortController.signal
+    });
+    return getStatusResult(response.status);
+  } catch {
+    return {
+      state: "unverified",
+      valid: false,
+      message: "⚠ Could not reach the custom server; the key is stored as unverified, not as valid"
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function getStatusResult(status: number): ApiKeyValidationResult {
   if (status === 200 || status === 201) {
     return { state: "verified", valid: true, message: "✔ Key verified successfully" };
@@ -151,6 +188,17 @@ export async function validateApiKey(providerId: string, apiKey: string): Promis
       state: "not_required",
       valid: true,
       message: "No key required for this provider (local server)"
+    };
+  }
+
+  if (provider.id === "custom") {
+    // The generic path below uses fixed vendor addresses. A custom server
+    // must be asked at its own address, so it never goes there.
+    return {
+      state: "unverified",
+      valid: false,
+      message:
+        "⚠ The custom provider has no fixed check address. Verify the key in the custom setup flow against your server."
     };
   }
 

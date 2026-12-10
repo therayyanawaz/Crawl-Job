@@ -43,6 +43,22 @@ export function printConfirmationBox(config: ConfirmationDisplayConfig): void {
   console.log(chalk.green(box));
 }
 
+export function printCustomServerBox(config: {
+  baseUrl: string;
+  apiStyle: string;
+  modelsFound: number;
+}): void {
+  const box = buildBox([
+    "Custom server",
+    "",
+    `Base URL : ${config.baseUrl}`,
+    `Style    : ${config.apiStyle}`,
+    `Models   : ${config.modelsFound} fetched from the server`
+  ]);
+
+  console.log(chalk.cyan(box));
+}
+
 export function printProviderTable(): void {
   const headers = {
     providerId: "Provider ID",

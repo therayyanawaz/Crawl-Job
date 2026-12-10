@@ -95,6 +95,23 @@ Use `.env.example` as a ready-to-copy template.
 | `OLLAMA_TEMPERATURE` | number | `0` | Model temperature. |
 | `OLLAMA_MAX_TOKENS` | number | `4096` | Max generated tokens. |
 
+## Custom provider
+
+Use your own OpenAI- or Anthropic-compatible server with `MODEL_ID=custom/<model-name>`.
+The model name after `custom/` is free text and may contain slashes.
+
+| Variable | Type | Default | Notes |
+|---|---|---|---|
+| `CUSTOM_BASE_URL` | string (http/https URL) | `""` | Base URL of your server. Required for the `custom` provider; a missing or invalid value fails with a named error. |
+| `CUSTOM_API_KEY` | string | unset | Key for your server. Optional for local servers with no key. |
+| `CUSTOM_API_STYLE` | enum (`openai`, `anthropic`) | `openai` | Request style. `openai` uses `/chat/completions` with a Bearer key; `anthropic` uses `/v1/messages` with `x-api-key` and `anthropic-version`. The aliases `claude` and `openai-compatible` are also accepted by the resolver. |
+| `CUSTOM_MODEL` | string | unset | Fallback model name when `MODEL_ID` is only `custom` with no name. |
+
+With `model-select`, choose **Custom server**, enter the base URL and style,
+and the tool fetches the model list from the server for selection. Manual
+model-name entry stays available. The `models` command fetches the same list:
+`node model-select/dist/index.js models --base-url <url> --style openai|anthropic`.
+
 ## Alerts
 
 | Variable | Type | Default | Notes |

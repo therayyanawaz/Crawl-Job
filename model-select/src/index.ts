@@ -7,6 +7,8 @@ import updateNotifier from "update-notifier";
 import { runClearCommand } from "./commands/clear.js";
 import { runExportCommand } from "./commands/export.js";
 import { runListCommand } from "./commands/list.js";
+import { runLoginCommand } from "./commands/login.js";
+import { registerModelsCommand } from "./commands/models.js";
 import { runProfilesDeleteCommand } from "./commands/profiles-delete.js";
 import { runProfilesListCommand } from "./commands/profiles-list.js";
 import { runShowCommand } from "./commands/show.js";
@@ -47,6 +49,13 @@ async function main(): Promise<void> {
       .command("clear")
       .description("Clear saved configuration for the selected profile")
       .action(() => runClearCommand(resolveProfile(program)));
+
+    program
+      .command("login")
+      .description("Sign in with a ChatGPT subscription via device code (no API key)")
+      .action(() => runLoginCommand());
+
+    registerModelsCommand(program);
 
     program
       .command("export")

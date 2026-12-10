@@ -137,7 +137,11 @@ export const envSchema = z.object({
     S3_ENDPOINT: urlOrEmpty.default(''),
 
     OLLAMA_BASE_URL: urlOrEmpty.default('http://localhost:11434'),
-    OLLAMA_MODEL: z.string().default('qwen2.5:32b-instruct-q8_0'),
+    CUSTOM_BASE_URL: urlOrEmpty.default(''),
+    CUSTOM_API_KEY: z.string().optional(),
+    CUSTOM_API_STYLE: z.enum(['openai', 'anthropic']).default('openai'),
+    CUSTOM_MODEL: z.string().optional(),
+    OLLAMA_MODEL: z.string().default('qwen3.5'),
     OLLAMA_TIMEOUT_MS: positiveInt(600000).default(120000),
     OLLAMA_TEMPERATURE: percent(2).default(0),
     OLLAMA_MAX_TOKENS: positiveInt(200000).default(4096),

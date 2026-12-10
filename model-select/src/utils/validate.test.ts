@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { validateApiKey } from "./validate.js";
+import { validateApiKey, validateCustomServerKey } from "./validate.js";
 
 function mockStatus(status: number): ReturnType<typeof vi.spyOn> {
   return vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status }));
@@ -59,6 +59,43 @@ describe("validateApiKey", () => {
     const result = await validateApiKey("openai", "sk-test");
 
     expect(result.state).toBe("unverified");
+    expect(result.valid).toBe(false);
+  });
+
+  it("validates a custom server key against its own models address", async () => {
+    const fetchSpy = mockStatus(200);
+    const result = await validateCustomServerKey({
+      baseUrl: "http://127.0.0.1:9999/v1",
+      apiKey: "custom-key",
+      style: "openai"
+    });
+    expect(result.state).toBe("verified");
+    expect(result.valid).toBe(true);
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:9999/v1/models");
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer custom-key");
+  });
+
+  it("skips custom validation when no key is given", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const result = await validateCustomServerKey({
+      baseUrl: "http://127.0.0.1:9999/v1",
+      apiKey: null,
+      style: "openai"
+    });
+    expect(result.state).toBe("not_required");
+    expect(result.valid).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("rejects a rejected custom key instead of marking it valid", async () => {
+    mockStatus(401);
+    const result = await validateCustomServerKey({
+      baseUrl: "http://127.0.0.1:9999",
+      apiKey: "bad-key",
+      style: "anthropic"
+    });
+    expect(result.state).toBe("rejected");
     expect(result.valid).toBe(false);
   });
 

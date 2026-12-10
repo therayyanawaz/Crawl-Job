@@ -25,6 +25,9 @@ const ALLOW_FILE_STORAGE_ENV = "MODEL_SELECT_ALLOW_FILE_STORAGE";
 
 interface ProviderCredentialConfig {
   apiKey?: string;
+  /** Non-secret custom-server settings (base URL and request style). */
+  baseUrl?: string;
+  apiStyle?: string;
 }
 
 interface SelectedConfig {
@@ -354,6 +357,40 @@ export async function deleteProviderApiKey(
   }
 }
 
+export interface CustomServerSettings {
+  baseUrl: string;
+  apiStyle: string;
+}
+
+/** Saves the non-secret custom-server settings for a profile. */
+export function saveCustomServerSettings(
+  settings: CustomServerSettings,
+  profile = DEFAULT_PROFILE
+): void {
+  const profileName = normalizeProfileName(profile);
+  ensureProfile(profileName);
+  configStore.set(`profiles.${profileName}.providers.custom.baseUrl`, settings.baseUrl.trim());
+  configStore.set(`profiles.${profileName}.providers.custom.apiStyle`, settings.apiStyle.trim());
+}
+
+/** Reads the non-secret custom-server settings for a profile. */
+export function getCustomServerSettings(
+  profile = DEFAULT_PROFILE
+): CustomServerSettings | null {
+  try {
+    const profileName = normalizeProfileName(profile);
+    const currentProfile = ensureProfile(profileName);
+    const entry = currentProfile.providers.custom;
+    const baseUrl = entry?.baseUrl?.trim();
+    if (!baseUrl) {
+      return null;
+    }
+    return { baseUrl, apiStyle: entry?.apiStyle?.trim() || "openai" };
+  } catch {
+    return null;
+  }
+}
+
 export function saveSelectedConfig(
   providerId: string,
   modelId: string,
@@ -582,7 +619,7 @@ export function exportEnvSnippet(
   modelId: string,
   authEnvVar: string | null,
   apiKey: string | null | undefined,
-  options: ExportOptions = {}
+  options: ExportOptions & { extraEntries?: Array<[string, string]> } = {}
 ): string {
   if (!ENV_SAFE_VALUE.test(modelId)) {
     throw new Error(`Model ID "${modelId}" cannot be written to a dotenv file`);
@@ -596,6 +633,16 @@ export function exportEnvSnippet(
     }
 
     entries.push([authEnvVar, encodeDotenvValue(apiKey)]);
+  }
+
+  for (const [name, value] of options.extraEntries ?? []) {
+    if (!ENV_NAME_PATTERN.test(name)) {
+      throw new Error(`Environment variable name "${name}" is not valid`);
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      entries.push([name, encodeDotenvValue(trimmed)]);
+    }
   }
 
   const directory = options.directory ?? process.cwd();

@@ -4,13 +4,23 @@ import inquirer from "inquirer";
 import ora from "ora";
 import { PROVIDERS, PROVIDER_SECTIONS, type ProviderDefinition } from "../data/providers.js";
 import {
+  deleteProviderApiKey,
   exportEnvSnippet,
+  getCustomServerSettings,
   getProviderApiKey,
   maskApiKey,
+  saveCustomServerSettings,
   saveProviderApiKey,
   saveSelectedConfig
 } from "../utils/config.js";
-import { validateApiKey } from "../utils/validate.js";
+import {
+  fetchCustomModels,
+  normalizeCustomStyle,
+  toCustomModelId,
+  type CustomApiStyle,
+  type CustomServerConfig
+} from "../utils/custom.js";
+import { validateApiKey, validateCustomServerKey } from "../utils/validate.js";
 import { loginWithDeviceCode, readSubscriptionTokens } from "../utils/subscription.js";
 import { printBanner, printConfirmationBox } from "../utils/display.js";
 
@@ -93,6 +103,155 @@ function buildModelChoices(provider: ProviderDefinition, term: string | undefine
     name: model.label,
     value: model.id
   }));
+}
+
+const CUSTOM_MANUAL_VALUE = "__custom_manual__";
+
+interface CustomFlowResult {
+  modelId: string;
+  label: string;
+  server: CustomServerConfig;
+}
+
+/**
+ * Custom-server flow: asks for the base URL, the request style and an
+ * optional key, then fetches the model list from the server. The user picks
+ * a model from that list, or types a name by hand.
+ */
+async function runCustomFlow(profile: string): Promise<CustomFlowResult> {
+  const saved = getCustomServerSettings(profile);
+  const savedStyle = saved ? normalizeCustomStyle(saved.apiStyle) : null;
+
+  const serverAnswer = await inquirer.prompt<{ baseUrl: string; apiStyle: CustomApiStyle }>(
+    [
+      {
+        type: "input",
+        name: "baseUrl",
+        message: "Base URL of your server (e.g. http://localhost:1234/v1 or https://api.example.com/v1):",
+        default: saved?.baseUrl ?? "",
+        validate: (value: string) => {
+          try {
+            const url = new URL(value.trim());
+            return url.protocol === "http:" || url.protocol === "https:"
+              ? true
+              : "Use an http:// or https:// address";
+          } catch {
+            return "That is not a valid URL";
+          }
+        }
+      },
+      {
+        type: "list",
+        name: "apiStyle",
+        message: "Which request style does your server use?",
+        choices: [
+          { name: "OpenAI style (/chat/completions)", value: "openai" },
+          { name: "Anthropic style, Claude (/v1/messages)", value: "anthropic" }
+        ],
+        default: savedStyle ?? "openai"
+      }
+    ]
+  );
+
+  const baseUrl = serverAnswer.baseUrl.trim();
+  const style = serverAnswer.apiStyle;
+
+  const keyAnswer = await inquirer.prompt<{ apiKey: string }>([
+    {
+      type: "password",
+      name: "apiKey",
+      message: "API key for your server (leave empty if your server needs no key):",
+      mask: "*"
+    }
+  ]);
+  const apiKey = keyAnswer.apiKey.trim() || null;
+
+  const server: CustomServerConfig = { baseUrl, apiKey, style };
+
+  // Check the key against the server before saving anything. A rejected key
+  // is reported and not stored as valid.
+  if (apiKey) {
+    const validationSpinner = ora("Verifying API key with your server...").start();
+    const validation = await validateCustomServerKey(server);
+    if (validation.state === "rejected") {
+      validationSpinner.fail(validation.message);
+      console.log(chalk.yellow("The key was not saved. Run the setup again with the correct key."));
+      throw new Error("Custom server rejected the API key.");
+    }
+    if (validation.state === "verified") {
+      validationSpinner.succeed(validation.message);
+    } else {
+      validationSpinner.warn(validation.message);
+    }
+  }
+
+  // Save the key in the same store the export and models commands read.
+  // An empty key clears any old key for this profile.
+  if (apiKey) {
+    const saveResult = await saveProviderApiKey("custom", apiKey, profile);
+    if (saveResult.ok) {
+      console.log(chalk.green(`✔ API key saved (${saveResult.storage} storage).`));
+    } else {
+      console.log(chalk.yellow(`⚠ Key not saved: ${saveResult.message}`));
+    }
+  } else {
+    await deleteProviderApiKey("custom", profile).catch(() => undefined);
+  }
+
+  saveCustomServerSettings({ baseUrl, apiStyle: style }, profile);
+
+  const spinner = ora("Fetching model list from your server...").start();
+  const fetched = await fetchCustomModels(server);
+  if (fetched.ok) {
+    spinner.succeed(fetched.message);
+  } else {
+    spinner.warn(`${fetched.message} You can type the model name by hand.`);
+  }
+
+  const learned: SearchChoice[] = fetched.models.map((name) => ({
+    name,
+    value: name
+  }));
+  const choices: SearchChoice[] = [
+    ...learned,
+    { name: "Type a model name manually...", value: CUSTOM_MANUAL_VALUE }
+  ];
+
+  const modelAnswer = await inquirer.prompt<{ model: string }>([
+    {
+      type: "search",
+      name: "model",
+      message: fetched.ok
+        ? "Select a model from your server:"
+        : "Enter a model name:",
+      pageSize: 16,
+      source: (term: string | undefined) => {
+        const normalized = term?.trim().toLowerCase();
+        if (!normalized) return choices;
+        const filtered = choices.filter((choice) => choice.name.toLowerCase().includes(normalized));
+        return filtered.length > 0 ? filtered : choices;
+      }
+    }
+  ]);
+
+  if (modelAnswer.model === CUSTOM_MANUAL_VALUE) {
+    const manual = await inquirer.prompt<{ modelName: string }>([
+      {
+        type: "input",
+        name: "modelName",
+        message: "Type the full model name:",
+        validate: (value: string) => (value.trim().length > 0 ? true : "Model name must not be empty")
+      }
+    ]);
+    const modelId = toCustomModelId(manual.modelName);
+    return { modelId, label: manual.modelName.trim(), server };
+  }
+
+  return {
+    modelId: toCustomModelId(modelAnswer.model),
+    label: modelAnswer.model,
+    server
+  };
 }
 
 async function promptSubscriptionLogin(): Promise<void> {
@@ -185,8 +344,13 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
       const provider = findProvider(providerAnswer.providerId);
       let resolvedApiKey: string | null = null;
       let shouldCheckSavedKey = true;
+      let customResult: CustomFlowResult | null = null;
 
-      if (provider.authType === "api_key") {
+      if (provider.id === "custom") {
+        customResult = await runCustomFlow(profile);
+        resolvedApiKey = customResult.server.apiKey;
+        shouldCheckSavedKey = false;
+      } else if (provider.authType === "api_key") {
         const envKey = provider.authEnvVar ? process.env[provider.authEnvVar] : undefined;
 
         if (envKey && envKey.trim().length > 0) {
@@ -301,22 +465,31 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
         console.log(chalk.yellow("No API key needed. Make sure the local server is running."));
       }
 
-      const modelAnswer = await inquirer.prompt<{ modelId: string }>([
-        {
-          type: "search",
-          name: "modelId",
-          message: `Select a model from ${provider.label}:`,
-          pageSize: 14,
-          source: (term: string | undefined) => buildModelChoices(provider, term)
-        }
-      ]);
+      let model: { id: string; label: string };
+      if (customResult) {
+        model = { id: customResult.modelId, label: customResult.label };
+      } else {
+        const modelAnswer = await inquirer.prompt<{ modelId: string }>([
+          {
+            type: "search",
+            name: "modelId",
+            message: `Select a model from ${provider.label}:`,
+            pageSize: 14,
+            source: (term: string | undefined) => buildModelChoices(provider, term)
+          }
+        ]);
 
-      const model = provider.models.find((item) => item.id === modelAnswer.modelId);
-      if (!model) {
-        throw new Error(`Model not found for provider ${provider.id}: ${modelAnswer.modelId}`);
+        const found = provider.models.find((item) => item.id === modelAnswer.modelId);
+        if (!found) {
+          throw new Error(`Model not found for provider ${provider.id}: ${modelAnswer.modelId}`);
+        }
+        model = found;
       }
 
       console.log(chalk.dim(`Model ID will be: ${model.id}`));
+      if (customResult) {
+        console.log(chalk.dim(`Server     : ${customResult.server.baseUrl} (${customResult.server.style} style)`));
+      }
 
       const selectionSpinner = ora("Saving selected provider and model...").start();
       saveSelectedConfig(provider.id, model.id, profile);
@@ -356,7 +529,13 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
         const exportKey = provider.authType === "api_key" ? resolvedApiKey : null;
 
         try {
-          const outputPath = exportEnvSnippet(model.id, provider.authEnvVar, exportKey);
+          const extraEntries: Array<[string, string]> = customResult
+            ? [
+                ["CUSTOM_BASE_URL", customResult.server.baseUrl],
+                ["CUSTOM_API_STYLE", customResult.server.style]
+              ]
+            : [];
+          const outputPath = exportEnvSnippet(model.id, provider.authEnvVar, exportKey, { extraEntries });
           exportSpinner.succeed(`Exported configuration to ${outputPath}`);
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unknown error";
