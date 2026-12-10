@@ -31,7 +31,7 @@ IFS=$'\n\t'
 
 PROJECT_DIR="/opt/crawl-job"
 SERVICE_NAME="crawl-job"
-NODE_VERSION="$(cat "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v20.19.0")"
+NODE_VERSION="$(cat "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v22.23.1")"
 NVM_DIR="/home/crawl-job/.nvm"
 NODE_BIN="${NVM_DIR}/versions/node/${NODE_VERSION}/bin"
 NODE="${NODE_BIN}/node"

@@ -35,7 +35,7 @@ fi
 PROJECT_DIR="/opt/crawl-job"
 SERVICE_USER="crawl-job"
 SERVICE_GROUP="crawl-job"
-NODE_VERSION="$(cat "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v20.19.0")"
+NODE_VERSION="$(cat "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v22.23.1")"
 SERVICE_UNIT_SRC="${PROJECT_DIR}/deploy/crawl-job.service"
 SERVICE_UNIT_DEST="/etc/systemd/system/crawl-job.service"
 ENV_DIR="/etc/crawl-job"
@@ -218,7 +218,7 @@ echo ""
 echo "── Step 7: systemd unit"
 
 # Patch the service file with the exact Node version discovered above
-sed "s|/home/crawl-job/.nvm/versions/node/v20.19.0/bin|${NODE_BIN}|g" \
+sed "s|/home/crawl-job/.nvm/versions/node/v22.23.1/bin|${NODE_BIN}|g" \
     "$SERVICE_UNIT_SRC" > "$SERVICE_UNIT_DEST"
 
 systemctl daemon-reload
