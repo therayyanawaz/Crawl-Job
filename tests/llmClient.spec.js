@@ -4,9 +4,13 @@ const tests = [];
 
 const baseConfig = (over = {}) => ({
     provider: 'openai',
-    modelId: 'openai/gpt-4o',
-    modelName: 'gpt-4o',
+    modelId: 'openai/gpt-6.2-sol',
+    modelName: 'gpt-6.2-sol',
     apiKey: 'sk-test',
+    authMode: 'api_key',
+    transport: 'responses',
+    accountId: null,
+    reasoningEffort: null,
     baseUrl: 'https://api.example.test',
     apiFormat: 'openai',
     authHeader: 'Authorization',
@@ -26,8 +30,22 @@ tests.push({
         const messages = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'hi' }];
 
         const openai = buildChatRequest(baseConfig(), messages);
-        if (openai.url !== 'https://api.example.test/v1/chat/completions') throw new Error(openai.url);
+        if (openai.url !== 'https://api.example.test/v1/responses') throw new Error('responses url: ' + openai.url);
         if (openai.init.headers.Authorization !== 'Bearer sk-test') throw new Error('bearer missing');
+        const openaiBody = JSON.parse(openai.init.body);
+        if (openaiBody.stream !== true || openaiBody.store !== false) throw new Error('responses flags missing');
+        if (openaiBody.instructions !== 'sys') throw new Error('instructions lost');
+
+        const codex = buildChatRequest(baseConfig({
+            provider: 'openai-codex', modelId: 'openai-codex/gpt-6.2-sol',
+            apiKey: 'oauth-token', accountId: 'acct-1', authMode: 'subscription',
+            transport: 'codex-responses', baseUrl: 'https://chatgpt.com/backend-api/codex',
+        }), messages);
+        if (codex.url !== 'https://chatgpt.com/backend-api/codex/responses') throw new Error('codex url: ' + codex.url);
+        if (codex.init.headers['chatgpt-account-id'] !== 'acct-1') throw new Error('account header missing');
+        const codexBody = JSON.parse(codex.init.body);
+        if (codexBody.max_output_tokens !== undefined) throw new Error('codex must not send max_output_tokens');
+        if (!codexBody.include.includes('reasoning.encrypted_content')) throw new Error('codex include missing');
 
         const anthropic = buildChatRequest(baseConfig({ provider: 'anthropic', apiFormat: 'anthropic', authHeader: 'x-api-key', apiKey: 'ak' }), messages);
         if (anthropic.url !== 'https://api.example.test/v1/messages') throw new Error(anthropic.url);
@@ -36,10 +54,24 @@ tests.push({
         if (anthropicBody.system !== 'sys') throw new Error('system prompt lost');
 
         const gemini = buildChatRequest(baseConfig({ provider: 'google', apiFormat: 'gemini', apiKey: 'g-key' }), messages);
-        if (!gemini.url.includes(':generateContent?key=g-key')) throw new Error(gemini.url);
+        if (!gemini.url.includes(':generateContent')) throw new Error(gemini.url);
+        if (gemini.url.includes('?key=')) throw new Error('Gemini key must not be in the URL: ' + gemini.url);
+        if (gemini.init.headers['x-goog-api-key'] !== 'g-key') throw new Error('Gemini x-goog-api-key header missing');
 
         const ollama = buildChatRequest(baseConfig({ provider: 'ollama', apiFormat: 'ollama', apiKey: null, baseUrl: 'http://127.0.0.1:11434' }), messages);
         if (ollama.url !== 'http://127.0.0.1:11434/api/chat') throw new Error(ollama.url);
+
+        // Hermes Copilot plugin rule: GPT models go to /responses, Claude/Gemini to /chat/completions.
+        const copilotGpt = buildChatRequest(baseConfig({
+            provider: 'github-copilot', modelId: 'github-copilot/gpt-6.2-sol', modelName: 'gpt-6.2-sol',
+            transport: 'responses', baseUrl: 'https://api.githubcopilot.com',
+        }), messages);
+        if (copilotGpt.url !== 'https://api.githubcopilot.com/responses') throw new Error('copilot gpt url: ' + copilotGpt.url);
+        const copilotClaude = buildChatRequest(baseConfig({
+            provider: 'github-copilot', modelId: 'github-copilot/claude-sonnet-5.5', modelName: 'claude-sonnet-5.5',
+            transport: 'chat-completions', baseUrl: 'https://api.githubcopilot.com',
+        }), messages);
+        if (copilotClaude.url !== 'https://api.githubcopilot.com/chat/completions') throw new Error('copilot claude url: ' + copilotClaude.url);
     },
 });
 
@@ -48,10 +80,12 @@ tests.push({
     run: async () => {
         const { capabilitiesFor, buildChatRequest } = await import('../dist/services/llmClient.js');
         const caps = capabilitiesFor(baseConfig());
-        if (caps.maxOutputTokens !== 8192) throw new Error('cap=' + caps.maxOutputTokens);
+        if (caps.maxOutputTokens !== 128_000) throw new Error('responses cap=' + caps.maxOutputTokens);
         const built = buildChatRequest(baseConfig(), [{ role: 'user', content: 'x' }], { maxOutputTokens: 999_999 });
         const body = JSON.parse(built.init.body);
-        if (body.max_tokens > caps.maxOutputTokens) throw new Error('cap not clamped: ' + body.max_tokens);
+        if (body.max_output_tokens > caps.maxOutputTokens) throw new Error('cap not clamped: ' + body.max_output_tokens);
+        const classic = buildChatRequest(baseConfig({ transport: 'chat-completions' }), [{ role: 'user', content: 'x' }]);
+        if (classic.url !== 'https://api.example.test/v1/chat/completions') throw new Error('chat url: ' + classic.url);
     },
 });
 
@@ -135,6 +169,12 @@ tests.push({
                 if (parsed.model === 'fail-model') {
                     res.writeHead(401, { 'content-type': 'application/json' });
                     res.end('{"error":"bad key"}');
+                    return;
+                }
+                if (req.url === '/v1/responses') {
+                    res.writeHead(200, { 'content-type': 'text/event-stream' });
+                    res.end('data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'HEL' }) + '\n\n' +
+                        'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'LO' }) + '\n\n');
                     return;
                 }
                 res.writeHead(200, { 'content-type': 'application/json' });

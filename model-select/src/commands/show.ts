@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { getProviderById, getModelById } from "../data/providers.js";
 import { getProviderApiKey, getSelectedConfig, maskApiKey } from "../utils/config.js";
+import { readSubscriptionTokens } from "../utils/subscription.js";
 
 export async function runShowCommand(profile: string): Promise<void> {
   try {
@@ -19,10 +20,17 @@ export async function runShowCommand(profile: string): Promise<void> {
       return;
     }
 
-    const apiKeyDisplay =
-      provider.authType === "none"
-        ? "Not required"
-        : maskApiKey(await getProviderApiKey(provider.id, profile));
+    let apiKeyDisplay: string;
+    if (provider.authType === "none") {
+      apiKeyDisplay = "Not required";
+    } else if (provider.authType === "oauth") {
+      const tokens = readSubscriptionTokens();
+      apiKeyDisplay = tokens
+        ? `ChatGPT subscription${tokens.accountId ? ` (account ${tokens.accountId})` : ""}`
+        : "Not signed in — run `model-select login`";
+    } else {
+      apiKeyDisplay = maskApiKey(await getProviderApiKey(provider.id, profile));
+    }
 
     console.log(chalk.cyan(`Current saved configuration (profile: ${profile}):`));
     console.log(`Provider : ${provider.label}`);

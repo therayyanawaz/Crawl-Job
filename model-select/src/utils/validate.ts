@@ -1,4 +1,5 @@
 import { getProviderById } from "../data/providers.js";
+import { readSubscriptionTokens } from "./subscription.js";
 
 export type ValidationState =
   | "verified"
@@ -26,7 +27,7 @@ const VALIDATION_CONFIG: Record<string, ValidationRequestConfig> = {
       method: "GET",
       headers: {
         "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01"
+        "anthropic-version": "2026-10-21"
       }
     })
   },
@@ -40,11 +41,11 @@ const VALIDATION_CONFIG: Record<string, ValidationRequestConfig> = {
     })
   },
   google: {
-    url: (apiKey: string) => `https://generativelanguage.googleapis.com/v1/models?key=${encodeURIComponent(apiKey)}`,
-    init: () => ({ method: "GET" })
+    url: () => "https://generativelanguage.googleapis.com/v1beta/models",
+    init: (apiKey: string) => ({ method: "GET", headers: { "x-goog-api-key": apiKey } })
   },
   mistral: {
-    url: () => "https://api.mistral.ai/v1/models",
+    url: () => "https://api.mistral.ai/openai/v1/models",
     init: (apiKey: string) => ({
       method: "GET",
       headers: {
@@ -126,6 +127,22 @@ export async function validateApiKey(providerId: string, apiKey: string): Promis
       state: "rejected",
       valid: false,
       message: `✘ Unknown provider "${providerId}" — nothing was saved`
+    };
+  }
+
+  if (provider.authType === "oauth") {
+    const tokens = readSubscriptionTokens();
+    if (tokens) {
+      return {
+        state: "verified",
+        valid: true,
+        message: "✔ ChatGPT subscription sign-in present (tokens refresh automatically)"
+      };
+    }
+    return {
+      state: "rejected",
+      valid: false,
+      message: "✘ No subscription sign-in found — run `model-select login` and enter the device code"
     };
   }
 

@@ -7,13 +7,20 @@
  * on one path and honoured on another, and how capabilities (system role,
  * output cap, auth style) drifted between them.
  *
- * The request shape is derived from the provider's declared apiFormat; every
- * caller goes through executeChat()/retryFetch(), so the retry policy is
- * stated once.
+ * The request shape is derived from the provider's declared transport:
+ * API-key OpenAI uses the Responses API (streaming, strict JSON schema,
+ * reasoning controls); a ChatGPT subscription uses the Codex backend
+ * Responses endpoint with the OAuth access token; Anthropic uses
+ * output_config.format structured output; Gemini uses responseSchema;
+ * Ollama takes a JSON schema in `format`. Chat Completions remains for
+ * OpenAI-compatible providers. Every caller goes through
+ * executeChat()/retryFetch(), so the retry policy is stated once.
  */
 
 import type { LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { redactText } from '../utils/redact.js';
+import { ensureFreshSubscriptionTokens } from '../utils/subscriptionAuth.js';
+import { ensureCopilotToken } from '../utils/copilotAuth.js';
 
 export interface ChatMessage {
     role: 'system' | 'user' | 'assistant';
@@ -27,6 +34,10 @@ export interface ChatOptions {
     timeoutMs?: number;
     /** Overrides the defaults below; used by tests and callers with a budget. */
     retry?: Partial<RetryPolicy>;
+    /** Structured output: when set, the provider enforces this JSON schema server-side. */
+    jsonSchema?: { name: string; schema: Record<string, unknown> };
+    /** OpenAI reasoning effort for Responses transports. */
+    reasoningEffort?: string;
 }
 
 export interface RetryPolicy {
@@ -56,18 +67,61 @@ export interface LLMCapabilities {
     supportsSystemRole: boolean;
     maxOutputTokens: number;
     auth: 'bearer' | 'header' | 'query' | 'none';
+    /** Streaming Responses transports fold server-sent events back to plain text. */
+    streaming: boolean;
 }
 
 export function capabilitiesFor(config: LLMProviderConfig): LLMCapabilities {
+    const isResponses = config.transport === 'responses' || config.transport === 'codex-responses';
     switch (config.apiFormat) {
-        case 'anthropic':
-            return { format: 'anthropic', label: 'Anthropic', chatPath: '/v1/messages', modelsPath: '/v1/models', supportsSystemRole: true, maxOutputTokens: 8192, auth: 'header' };
+        case 'anthropic': {
+            // A custom Anthropic-compatible server may already carry /v1 in its
+            // base URL; adding it again would break the request.
+            const base = trimBase(config.baseUrl);
+            const versioned = /\/v1$/i.test(base);
+            return { format: 'anthropic', label: config.provider === 'custom' ? 'Custom (Anthropic style)' : 'Anthropic', chatPath: versioned ? '/messages' : '/v1/messages', modelsPath: versioned ? '/models' : '/v1/models', supportsSystemRole: true, maxOutputTokens: 128_000, auth: 'header', streaming: false };
+        }
         case 'gemini':
-            return { format: 'gemini', label: 'Gemini', chatPath: '', modelsPath: '/v1beta/models', supportsSystemRole: false, maxOutputTokens: 8192, auth: 'query' };
+            return { format: 'gemini', label: 'Gemini', chatPath: '', modelsPath: '/v1beta/models', supportsSystemRole: false, maxOutputTokens: 65_536, auth: 'query', streaming: false };
         case 'ollama':
-            return { format: 'ollama', label: 'Ollama', chatPath: '/api/chat', modelsPath: '/api/tags', supportsSystemRole: true, maxOutputTokens: 8192, auth: 'none' };
-        default:
-            return { format: 'openai', label: 'OpenAI-compatible', chatPath: '/v1/chat/completions', modelsPath: '/v1/models', supportsSystemRole: true, maxOutputTokens: 8192, auth: 'bearer' };
+            return { format: 'ollama', label: 'Ollama', chatPath: '/api/chat', modelsPath: '/api/tags', supportsSystemRole: true, maxOutputTokens: 8192, auth: 'none', streaming: false };
+        default: {
+            // Most bases already carry their version segment (/v1, /api/v3,
+            // /api/paas/v4), so the chat path is just the resource. Bare hosts
+            // (OpenAI, Copilot) still need /v1 prepended.
+            const base = trimBase(config.baseUrl);
+            const versioned = /\/(v1|v3|v4)$/i.test(base);
+            // Hermes Copilot plugin: GPT models POST /responses, Claude/Gemini POST /chat/completions (no /v1 either way).
+            const copilot = config.provider === 'github-copilot';
+            const chatPath = copilot
+                ? (isResponses ? '/responses' : '/chat/completions')
+                : isResponses
+                    ? (config.transport === 'codex-responses' ? '/responses' : '/v1/responses')
+                    : (versioned ? '/chat/completions' : '/v1/chat/completions');
+            let modelsPath = '/v1/models';
+            if (copilot) {
+                modelsPath = '/models';
+            } else if (versioned) {
+                // Keep the full version tail: /api/paas/v4/models, /api/v3/models, /openai/v1/models.
+                // A base that is exactly /v1 takes /models, never /v1/models.
+                const pathname = new URL(base).pathname.replace(/\/+$/, '');
+                modelsPath = pathname === '/v1'
+                    ? '/models'
+                    : pathname.endsWith('/api/v1')
+                        ? '/api/v1/models'
+                        : (() => {
+                            const segments = pathname.split('/').filter(Boolean);
+                            return `/${segments.slice(-3).join('/')}/models`;
+                        })();
+            }
+            return {
+                format: 'openai', label: config.provider === 'custom' ? 'Custom (OpenAI style)' : 'OpenAI-compatible',
+                chatPath,
+                modelsPath, supportsSystemRole: true,
+                maxOutputTokens: isResponses ? 128_000 : 8192, auth: 'bearer',
+                streaming: isResponses,
+            };
+        }
     }
 }
 
@@ -80,7 +134,54 @@ export function authHeaders(config: LLMProviderConfig): Record<string, string> {
     if (config.authHeader && config.apiKey) {
         headers[config.authHeader] = config.authHeader === 'Authorization' ? `Bearer ${config.apiKey}` : config.apiKey;
     }
+    if (config.transport === 'codex-responses' && config.accountId) {
+        headers['chatgpt-account-id'] = config.accountId;
+    }
     return headers;
+}
+
+/** Fold a Responses SSE stream (or a plain Responses JSON body) into model text. */
+export function extractResponsesText(data: unknown): string {
+    if (typeof data === 'string') {
+        try { return extractResponsesText(JSON.parse(data)); } catch { return data.trim(); }
+    }
+    const d = (data ?? {}) as { output_text?: string; output?: unknown };
+    if (typeof d.output_text === 'string' && d.output_text) return d.output_text.trim();
+    const chunks: string[] = [];
+    const visit = (value: unknown): void => {
+        if (typeof value === 'string') { chunks.push(value); return; }
+        if (Array.isArray(value)) { value.forEach(visit); return; }
+        if (!value || typeof value !== 'object') return;
+        const rec = value as Record<string, unknown>;
+        if (typeof rec.text === 'string' && rec.type !== 'reasoning') chunks.push(rec.text);
+        if (Array.isArray(rec.output)) rec.output.forEach(visit);
+        if (Array.isArray(rec.content)) rec.content.forEach(visit);
+    };
+    visit(d.output);
+    return chunks.join('').trim();
+}
+
+export async function foldSseStream(response: Response): Promise<string> {
+    const body = await response.text();
+    const deltas: string[] = [];
+    let completedText = '';
+    for (const rawLine of body.split('\n')) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        let event: Record<string, unknown> | null = null;
+        try { event = JSON.parse(payload) as Record<string, unknown>; } catch { continue; }
+        if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+            deltas.push(event.delta);
+        } else if (event.type === 'response.completed') {
+            const text = extractResponsesText(event.response);
+            if (text) completedText = text;
+        }
+    }
+    if (completedText) return completedText;
+    if (deltas.length > 0) return deltas.join('').trim();
+    try { return extractResponsesText(JSON.parse(body)); } catch { return body.trim(); }
 }
 
 export function buildChatRequest(
@@ -99,14 +200,20 @@ export function buildChatRequest(
         const key = config.apiKey ?? '';
         if (!key) throw new LLMClientError('Gemini API key missing — set GEMINI_API_KEY in .env', { provider: config.provider, retryable: false });
         const model = encodeURIComponent(config.modelName);
+        const generationConfig: Record<string, unknown> = { temperature, maxOutputTokens: maxTokens };
+        if (options.jsonSchema) {
+            generationConfig.responseMimeType = 'application/json';
+            generationConfig.responseSchema = options.jsonSchema.schema;
+        }
         return {
-            url: `${base}/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+            url: `${base}/v1beta/models/${model}:generateContent`,
             init: {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
                 body: JSON.stringify({
                     contents: [{ role: 'user', parts: [{ text: system ? `${system}\n\n${conversation.map((m) => m.content).join('\n')}` : conversation.map((m) => m.content).join('\n') }] }],
-                    generationConfig: { temperature, maxOutputTokens: maxTokens },
+                    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+                    generationConfig,
                 }),
             },
             extract: (data) => {
@@ -117,18 +224,22 @@ export function buildChatRequest(
     }
 
     if (caps.format === 'anthropic') {
+        const body: Record<string, unknown> = {
+            model: config.modelName,
+            system,
+            messages: conversation.map((m) => ({ role: m.role, content: m.content })),
+            max_tokens: maxTokens,
+            temperature,
+        };
+        if (options.jsonSchema) {
+            body.output_config = { format: { type: 'json_schema', schema: options.jsonSchema.schema } };
+        }
         return {
             url: `${base}${caps.chatPath}`,
             init: {
                 method: 'POST',
                 headers: authHeaders(config),
-                body: JSON.stringify({
-                    model: config.modelName,
-                    system,
-                    messages: conversation.map((m) => ({ role: m.role, content: m.content })),
-                    max_tokens: maxTokens,
-                    temperature,
-                }),
+                body: JSON.stringify(body),
             },
             extract: (data) => {
                 const d = data as { content?: Array<{ type: string; text?: string }> };
@@ -138,17 +249,19 @@ export function buildChatRequest(
     }
 
     if (caps.format === 'ollama') {
+        const ollamaBody: Record<string, unknown> = {
+            model: config.modelName,
+            messages,
+            options: { temperature, num_predict: maxTokens },
+            stream: false,
+        };
+        if (options.jsonSchema) ollamaBody.format = options.jsonSchema.schema;
         return {
             url: `${base}${caps.chatPath}`,
             init: {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    model: config.modelName,
-                    messages,
-                    options: { temperature, num_predict: maxTokens },
-                    stream: false,
-                }),
+                body: JSON.stringify(ollamaBody),
             },
             extract: (data) => {
                 const d = data as { message?: { content?: string } };
@@ -157,23 +270,87 @@ export function buildChatRequest(
         };
     }
 
+    if (isResponsesTransport(config)) {
+        return buildResponsesRequest(config, caps, base, messages, options, temperature, maxTokens);
+    }
+
+    const chatBody: Record<string, unknown> = {
+        model: config.modelName,
+        messages,
+        temperature,
+        max_tokens: maxTokens,
+        stream: false,
+    };
+    if (options.jsonSchema) {
+        chatBody.response_format = {
+            type: 'json_schema',
+            json_schema: { name: options.jsonSchema.name, strict: true, schema: options.jsonSchema.schema },
+        };
+    }
     return {
         url: `${base}${caps.chatPath}`,
         init: {
             method: 'POST',
             headers: authHeaders(config),
-            body: JSON.stringify({
-                model: config.modelName,
-                messages,
-                temperature,
-                max_tokens: maxTokens,
-                stream: false,
-            }),
+            body: JSON.stringify(chatBody),
         },
         extract: (data) => {
             const d = data as { choices?: Array<{ message?: { content?: string } }> };
             return (d.choices?.[0]?.message?.content ?? '').trim();
         },
+    };
+}
+
+function isResponsesTransport(config: LLMProviderConfig): boolean {
+    return config.transport === 'responses' || config.transport === 'codex-responses';
+}
+
+function buildResponsesRequest(
+    config: LLMProviderConfig,
+    caps: LLMCapabilities,
+    base: string,
+    messages: ChatMessage[],
+    options: ChatOptions,
+    temperature: number,
+    maxTokens: number,
+): { url: string; init: RequestInit; extract: (data: unknown) => string } {
+    const isCodex = config.transport === 'codex-responses';
+    const instructions = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n')
+        || 'Follow the user request.';
+    const input = messages
+        .filter((m) => m.role !== 'system')
+        .map((m) => ({ role: m.role, content: m.content }));
+    const effort = options.reasoningEffort ?? config.reasoningEffort ?? undefined;
+
+    const body: Record<string, unknown> = {
+        model: config.modelName,
+        instructions,
+        input,
+        stream: true,
+        store: false,
+    };
+    // The Codex subscription backend sizes output itself and rejects a cap.
+    if (!isCodex) body.max_output_tokens = maxTokens;
+    if (effort) body.reasoning = { effort };
+    if (!isCodex && temperature !== undefined) body.temperature = temperature;
+    if (options.jsonSchema) {
+        body.text = {
+            format: {
+                type: 'json_schema',
+                name: options.jsonSchema.name,
+                strict: true,
+                schema: options.jsonSchema.schema,
+            },
+        };
+    }
+    if (isCodex) body.include = ['reasoning.encrypted_content'];
+
+    const url = isCodex || config.provider === 'github-copilot' ? `${base}/responses` : `${base}/v1/responses`;
+
+    return {
+        url,
+        init: { method: 'POST', headers: authHeaders(config), body: JSON.stringify(body) },
+        extract: (data) => extractResponsesText(data),
     };
 }
 
@@ -267,7 +444,16 @@ export async function executeChat(
     if (config.configError) {
         throw new LLMClientError(`LLM configuration invalid: ${config.configError}`, { provider: config.provider });
     }
-    const { url, init, extract } = buildChatRequest(config, messages, options);
+    let effectiveConfig = config;
+    if (config.transport === 'codex-responses') {
+        const fresh = await ensureFreshSubscriptionTokens();
+        if (fresh) effectiveConfig = { ...config, apiKey: fresh.accessToken, accountId: fresh.accountId };
+    }
+    if (config.provider === 'github-copilot' && config.apiKey) {
+        const copilotToken = await ensureCopilotToken(config.apiKey);
+        effectiveConfig = { ...effectiveConfig, apiKey: copilotToken };
+    }
+    const { url, init, extract } = buildChatRequest(effectiveConfig, messages, options);
     const policy: RetryPolicy = { ...DEFAULT_RETRY_POLICY, ...(options.retry ?? {}) };
     const timeoutMs = Math.min(options.timeoutMs ?? config.timeoutMs ?? 60_000, policy.totalBudgetMs);
     const withTimeout: RequestInit = { ...init, signal: AbortSignal.timeout(timeoutMs) };
@@ -279,6 +465,11 @@ export async function executeChat(
             `LLM API error (${config.provider}): ${response.status} ${response.statusText} — ${redactText(bodyText).slice(0, 200)}`,
             { status: response.status, provider: config.provider, retryable: isRetryableStatus(response.status) },
         );
+    }
+    if (capabilitiesFor(effectiveConfig).streaming) {
+        const text = await foldSseStream(response);
+        if (!text) throw new LLMClientError(`LLM API error (${config.provider}): empty completion`, { provider: config.provider });
+        return text;
     }
     const data = await response.json().catch(() => null);
     if (data === null) {
@@ -296,7 +487,10 @@ export function describeHealthProbe(config: LLMProviderConfig): HealthProbe {
     const caps = capabilitiesFor(config);
     const base = trimBase(config.baseUrl);
     if (caps.format === 'gemini') {
-        return { url: `${base}${caps.modelsPath}?key=${encodeURIComponent(config.apiKey ?? '')}`, headers: { 'Content-Type': 'application/json' } };
+        return { url: `${base}${caps.modelsPath}`, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey ?? '' } };
+    }
+    if (config.transport === 'codex-responses') {
+        return { url: `${base}/models?client_version=1.0.0`, headers: authHeaders(config) };
     }
     return { url: `${base}${caps.modelsPath}`, headers: authHeaders(config) };
 }

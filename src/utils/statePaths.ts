@@ -78,6 +78,11 @@ export function llmCacheDir(): string {
     return storagePath('llm-cache');
 }
 
+/** ChatGPT subscription OAuth tokens (mode 0600, never inside .env files). */
+export function llmSubscriptionFile(): string {
+    return envPath(process.env.CRAWL_JOB_SUBSCRIPTION_PATH, storagePath('llm-subscription.json'));
+}
+
 export function archivesRoot(): string {
     return storagePath('archives');
 }
@@ -102,6 +107,7 @@ export function describeStateRoots(): Array<{ name: string; path: string }> {
         { name: 'pipeline', path: pipelineFile() },
         { name: 'dedup store', path: dedupStoreFile() },
         { name: 'llm cache', path: llmCacheDir() },
+        { name: 'llm subscription', path: llmSubscriptionFile() },
         { name: 'metrics snapshot', path: metricsSnapshotFile() },
         { name: 'health report', path: healthReportFile() },
         { name: 'dead letter', path: deadLetterFile() },

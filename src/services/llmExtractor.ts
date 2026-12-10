@@ -1,11 +1,13 @@
 import TurndownService from 'turndown';
 import crypto from 'crypto';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
-import { DEFAULT_RETRY_POLICY, describeHealthProbe, retryFetch } from './llmClient.js';
+import { DEFAULT_RETRY_POLICY, describeHealthProbe, extractResponsesText, foldSseStream, retryFetch } from './llmClient.js';
+import { ensureFreshSubscriptionTokens } from '../utils/subscriptionAuth.js';
+import { ensureCopilotToken } from '../utils/copilotAuth.js';
 import { groundExtraction } from './grounding.js';
 
 /** Bump when the extraction prompt or record schema changes; invalidates the cache. */
-export const EXTRACTION_PROMPT_VERSION = 'extract-v1';
+export const EXTRACTION_PROMPT_VERSION = 'extract-v2';
 import { getCachedResult, setCachedResult } from '../utils/llmCache.js';
 import { admit, getDailySpend, recordTokenUsage } from '../utils/costGuard.js';
 
@@ -82,7 +84,25 @@ const SUPPORTS_JSON_MODE = new Set([
     'openai', 'openai-codex', 'groq', 'cerebras',
     'openrouter', 'zai', 'volcengine', 'byteplus', 'minimax',
 ]);
-const OLLAMA_TOOL_MODELS = new Set(['llama3.3', 'llama3.1', 'qwen2.5', 'mistral', 'command-r']);
+const OLLAMA_TOOL_MODELS = new Set(['llama3.3', 'llama3.1', 'qwen3.5', 'qwen3.8', 'qwen3.6', 'qwen2.5', 'mistral', 'command-r', 'gpt-oss']);
+
+/** JSON Schema for the extraction result, enforced server-side where supported. */
+const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
+    type: 'object',
+    properties: {
+        jobs: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: JOB_EXTRACTION_SCHEMA.parameters.properties.jobs.items.properties,
+                required: JOB_EXTRACTION_SCHEMA.parameters.properties.jobs.items.required,
+                additionalProperties: false,
+            },
+        },
+    },
+    required: ['jobs'],
+    additionalProperties: false,
+};
 
 // Token savings with tool-calling prompt vs full schema prompt:
 // Full schema prompt: ~350 tokens per call
@@ -156,7 +176,13 @@ function trimTrailingSlash(value: string): string {
 
 function buildOpenAIResourceUrl(baseUrl: string, resourcePath: string): string {
     const normalized = trimTrailingSlash(baseUrl);
-    if (/\/v1$/i.test(normalized)) {
+    // GitHub documents POST https://api.githubcopilot.com/chat/completions (no /v1).
+    if (/api\.githubcopilot\.com$/i.test(normalized)) {
+        return `${normalized}/${resourcePath}`;
+    }
+    // Bases that already end in a version segment take the resource directly;
+    // bare hosts (OpenAI) need the /v1 prefix added.
+    if (/\/(v1|v3|v4)$/i.test(normalized)) {
         return `${normalized}/${resourcePath}`;
     }
 
@@ -173,6 +199,9 @@ function buildHeaders(config: LLMProviderConfig): Record<string, string> {
         headers[config.authHeader] = config.authHeader === 'Authorization'
             ? `Bearer ${config.apiKey}`
             : config.apiKey;
+    }
+    if (config.transport === 'codex-responses' && config.accountId) {
+        headers['chatgpt-account-id'] = config.accountId;
     }
 
     return headers;
@@ -227,7 +256,7 @@ export function buildRequestPayload(
                 function: JOB_EXTRACTION_SCHEMA,
             }];
         } else {
-            body.format = 'json';
+            body.format = EXTRACTION_JSON_SCHEMA;
         }
 
         return {
@@ -238,6 +267,33 @@ export function buildRequestPayload(
     }
 
     if (config.apiFormat === 'openai') {
+        if (config.transport === 'responses' || config.transport === 'codex-responses') {
+            const isCodex = config.transport === 'codex-responses';
+            const body: Record<string, unknown> = {
+                model: config.modelName,
+                instructions: SYSTEM_PROMPT,
+                input: [{ role: 'user', content: prompt }],
+                stream: true,
+                store: false,
+                text: {
+                    format: {
+                        type: 'json_schema',
+                        name: 'extract_jobs',
+                        strict: true,
+                        schema: EXTRACTION_JSON_SCHEMA,
+                    },
+                },
+            };
+            if (!isCodex) body.max_output_tokens = config.maxTokens;
+            if (config.reasoningEffort) body.reasoning = { effort: config.reasoningEffort };
+            if (isCodex) body.include = ['reasoning.encrypted_content'];
+            return {
+                url: `${trimTrailingSlash(config.baseUrl)}/responses`,
+                headers,
+                body: JSON.stringify(body),
+            };
+        }
+
         const body: Record<string, unknown> = {
             model: config.modelName,
             messages: [
@@ -257,6 +313,11 @@ export function buildRequestPayload(
             body.tool_choice = {
                 type: 'function',
                 function: { name: 'extract_jobs' },
+            };
+        } else {
+            body.response_format = {
+                type: 'json_schema',
+                json_schema: { name: 'extract_jobs', strict: true, schema: EXTRACTION_JSON_SCHEMA },
             };
         }
 
@@ -281,8 +342,10 @@ export function buildRequestPayload(
             tool_choice: { type: 'tool', name: 'extract_jobs' },
         };
 
+        const base = trimTrailingSlash(config.baseUrl);
         return {
-            url: `${trimTrailingSlash(config.baseUrl)}/v1/messages`,
+            // A custom Anthropic-compatible base may already end in /v1.
+            url: /\/v1$/i.test(base) ? `${base}/messages` : `${base}/v1/messages`,
             headers,
             body: JSON.stringify(body),
         };
@@ -292,13 +355,14 @@ export function buildRequestPayload(
         throw new Error('Gemini API key is missing');
     }
 
-    const body = {
+    const body: Record<string, unknown> = {
         contents: [
             {
                 role: 'user',
                 parts: [{ text: `${SYSTEM_PROMPT}\n\n${prompt}` }],
             },
         ],
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         tools: [{
             functionDeclarations: [{
                 name: JOB_EXTRACTION_SCHEMA.name,
@@ -316,8 +380,8 @@ export function buildRequestPayload(
     };
 
     return {
-        url: `${trimTrailingSlash(config.baseUrl)}/v1beta/models/${encodeURIComponent(config.modelName)}:generateContent?key=${encodeURIComponent(config.apiKey)}`,
-        headers,
+        url: `${trimTrailingSlash(config.baseUrl)}/v1beta/models/${encodeURIComponent(config.modelName)}:generateContent`,
+        headers: { ...headers, 'x-goog-api-key': config.apiKey },
         body: JSON.stringify(body),
     };
 }
@@ -397,6 +461,10 @@ export function parseResponseContent(config: LLMProviderConfig, data: unknown): 
         return typeof textPart?.text === 'string' ? textPart.text : '';
     }
 
+    if (config.transport === 'responses' || config.transport === 'codex-responses') {
+        return extractResponsesText(root);
+    }
+
     const choices = Array.isArray(root.choices) ? root.choices : [];
     const firstChoice = asRecord(choices[0]);
     const message = asRecord(firstChoice.message);
@@ -412,6 +480,32 @@ export function parseResponseContent(config: LLMProviderConfig, data: unknown): 
     }
 
     return contentToText(message.content);
+}
+
+function parseStreamingExtraction(raw: string, pageUrl: string, sourceName: string): OllamaJobRecord[] | null {
+    const text = raw.trim();
+    if (!text) return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        const arrayMatch = text.match(/\[[\s\S]*\]/);
+        const objectMatch = text.match(/\{[\s\S]*\}/);
+        if (arrayMatch) { try { parsed = JSON.parse(arrayMatch[0]); } catch { return null; } }
+        else if (objectMatch) { try { parsed = JSON.parse(objectMatch[0]); } catch { return null; } }
+        else return null;
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        if (Array.isArray(obj.jobs)) parsed = obj.jobs;
+        else {
+            const key = Object.keys(obj).find((k) => Array.isArray(obj[k]));
+            if (key) parsed = obj[key];
+            else return [sanitizeJobRecord(obj as Partial<OllamaJobRecord>, pageUrl, sourceName)];
+        }
+    }
+    if (!Array.isArray(parsed)) return null;
+    return (parsed as OllamaJobRecord[]).map((j) => sanitizeJobRecord(j, pageUrl, sourceName));
 }
 
 function logTokenUsage(provider: string, data: unknown): void {
@@ -509,9 +603,17 @@ async function _extractWithConfig(
     sourceName: string,
     overrideBaseUrl?: string
 ): Promise<OllamaJobRecord[]> {
-    const activeConfig: LLMProviderConfig = overrideBaseUrl
+    let activeConfig: LLMProviderConfig = overrideBaseUrl
         ? { ...config, baseUrl: overrideBaseUrl }
         : config;
+
+    if (activeConfig.transport === 'codex-responses') {
+        const fresh = await ensureFreshSubscriptionTokens();
+        if (fresh) activeConfig = { ...activeConfig, apiKey: fresh.accessToken, accountId: fresh.accountId };
+    }
+    if (activeConfig.provider === 'github-copilot' && activeConfig.apiKey) {
+        activeConfig = { ...activeConfig, apiKey: await ensureCopilotToken(activeConfig.apiKey) };
+    }
 
     // W28: the scope is part of the key, so a different model cannot inherit an
     // extraction it never performed.
@@ -563,7 +665,23 @@ async function _extractWithConfig(
         }, activeConfig.provider === 'ollama' || activeConfig.provider === 'lmstudio' ? 1 : 3);
 
         if (!res.ok) {
-            throw new Error(`LLM error: ${res.status} ${res.statusText}`);
+            let detail = '';
+            try {
+                detail = (await res.clone().text().catch(() => '')).slice(0, 200);
+            } catch { detail = ''; }
+            throw new Error(`LLM error: ${res.status} ${res.statusText}${detail ? ` — ${detail}` : ''}`);
+        }
+
+        const streaming = activeConfig.transport === 'responses' || activeConfig.transport === 'codex-responses';
+        if (streaming) {
+            const raw = await foldSseStream(res);
+            const parsedStreaming = parseStreamingExtraction(raw, pageUrl, sourceName);
+            if (parsedStreaming) {
+                const groundedStreaming = groundExtraction(parsedStreaming, { html, pageUrl });
+                setCachedResult(html, groundedStreaming.accepted, cacheScope);
+                return groundedStreaming.accepted;
+            }
+            throw new Error(`Failed to parse JSON from ${sourceName}: ${raw.slice(0, 200)}`);
         }
 
         const data = await res.json() as unknown;

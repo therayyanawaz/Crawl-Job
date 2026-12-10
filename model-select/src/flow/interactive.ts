@@ -11,6 +11,7 @@ import {
   saveSelectedConfig
 } from "../utils/config.js";
 import { validateApiKey } from "../utils/validate.js";
+import { loginWithDeviceCode, readSubscriptionTokens } from "../utils/subscription.js";
 import { printBanner, printConfirmationBox } from "../utils/display.js";
 
 interface SearchChoice {
@@ -92,6 +93,23 @@ function buildModelChoices(provider: ProviderDefinition, term: string | undefine
     name: model.label,
     value: model.id
   }));
+}
+
+async function promptSubscriptionLogin(): Promise<void> {
+  const spinner = ora("Starting ChatGPT subscription sign-in...").start();
+  try {
+    await loginWithDeviceCode({
+      onUserCode: (code: string, url: string) => {
+        spinner.stop();
+        console.log(chalk.cyan(`Open ${url} and enter code:`));
+        console.log(chalk.bold(code));
+      }
+    });
+    spinner.succeed("ChatGPT subscription connected (no API key needed).");
+  } catch (error) {
+    spinner.fail(error instanceof Error ? error.message : "Subscription sign-in failed");
+    throw error;
+  }
 }
 
 async function promptAndValidateApiKey(provider: ProviderDefinition): Promise<string | null> {
@@ -261,6 +279,24 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
             }
           }
         }
+      } else if (provider.authType === "oauth") {
+        if (readSubscriptionTokens()) {
+          console.log(chalk.green("✔ ChatGPT subscription already connected."));
+          const again = await inquirer.prompt<{ res: boolean }>([
+            {
+              type: "confirm",
+              name: "res",
+              message: "Use the existing subscription sign-in or sign in again?",
+              default: false
+            }
+          ]);
+          if (again.res) {
+            await promptSubscriptionLogin();
+          }
+        } else {
+          await promptSubscriptionLogin();
+        }
+        shouldCheckSavedKey = false;
       } else if (provider.authType === "none") {
         console.log(chalk.yellow("No API key needed. Make sure the local server is running."));
       }

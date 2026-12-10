@@ -9,6 +9,11 @@ import { loadLLMConfig, type LLMProviderConfig } from './modelSelectBridge.js';
  * but has none is reported as `missing`, never `not required`.
  */
 function describeKeyState(config: LLMProviderConfig): string {
+    if (config.authMode === 'subscription') {
+        return config.apiKey
+            ? `ChatGPT subscription${config.accountId ? ` (account ${config.accountId})` : ''}`
+            : 'missing — run `node model-select/dist/index.js login`';
+    }
     if (config.authHeader === null && config.apiFormat !== 'gemini') return 'not required';
     if (!config.apiKey) return 'missing';
     return `present (${config.apiKey.length} chars)`;

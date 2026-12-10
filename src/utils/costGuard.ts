@@ -18,6 +18,8 @@ import path from 'path';
 const costPer1MTokens: Record<string, number> = {
     anthropic: 10.0,
     openai: 12.0,
+    // ChatGPT subscription: usage is covered by the plan, not per-token billing.
+    'openai-codex': 0,
     google: 3.5,
     groq: 0.27,
     cerebras: 0.6,
