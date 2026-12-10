@@ -72,7 +72,7 @@ Headless tier (Playwright, conditional unless paid proxy)
 
 - Node.js 20+
 - TypeScript
-- Crawlee 3 + Playwright
+- Crawlee 4 + Playwright
 - PostgreSQL (`pg`)
 - Zod for env/schema validation
 

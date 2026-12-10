@@ -63,7 +63,7 @@ coverage, not a change of runner.
 
 | Item | Value |
 | --- | --- |
-| Node.js | v22.23.1 (minimum supported 22.13.0, `docs/RUNTIME.md`) |
+| Node.js | v22.23.1 (minimum supported 22.15.0, `docs/RUNTIME.md`) |
 | npm | 10.9.8 |
 | OS | win32-x64 |
 | TypeScript | 5.9.3, `module: Node16`, ESM |
@@ -136,7 +136,7 @@ The other 2 tests in that suite never needed a database and already passed.
   A changed applied migration is reported as drift and not applied. Rolling
   back a schema change needs a database backup taken before the migration;
   this project has no automatic down-migration.
-- Runtime: Node 22.13.0 or newer. `deploy/deploy.sh` records a rollback marker
+- Runtime: Node 22.15.0 or newer. `deploy/deploy.sh` records a rollback marker
   for the previous release, and `docs/OPERATIONS.md` describes the rollback.
 - Dead-letter queue: the file format did not change. Replay removes recovered
   entries and keeps the rest, including lines it cannot parse. A rollback to the

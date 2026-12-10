@@ -12,31 +12,39 @@ Both locked installs were reinstalled with `npm ci` and re-tested afterwards
 (root: 115 deterministic tests pass; model-select: 13 tests pass, `tsup` build
 succeeds).
 
+Re-audited 2026-12-10 after the major updates (Crawlee 4, js-yaml 5,
+TypeScript 7): root `npm audit` reports **16 moderate, 0 high, 0 critical**;
+model-select reports **0**. The remaining root findings are the `css-what`
+chain below. `npm outdated` shows only `@types/node` 26.6.11 → 26.6.12 wanted
+in both trees (types only, no runtime change).
+
 ## Retained findings
 
-### 1. `crawlee` 3.18.3 and its `@crawlee/*` internals — moderate
+### 1. `css-what` 6.2.2 (transitive via cheerio, css-select and Crawlee) — moderate
 
-- **Advisory range:** `3.5.3-beta.0` – `3.18.2-beta.6` (and `@crawlee/core`
-  `<=3.18.2-beta.6`); the only offered fix is `crawlee@4.0.0`, a semver-major
-  rewrite of the crawling engine.
-- **Reachable usage:** `crawlee` runs the crawl loop, request queue and dataset
-  storage locally. The advisories concern request handling and `stream-json`
-  parsing. Inputs are public job-board pages, not attacker-supplied streams.
-- **Mitigation:** the crawler runs unprivileged, in a container with CPU/memory
-  limits, and no crawlee-parsed payload is executed. Extraction output is treated
-  as data.
+- **Advisories:** GHSA-4x64-245j-54h4 (raw CSS delimiters re-emitted in
+  selectors), GHSA-2xp8-p559-r942 and GHSA-9j36-46c5-8qff (stack exhaustion on
+  deeply nested selectors). All three are moderate in `css-what` 6.2.2.
+- **Chain:** everything else in the report (`crawlee`, `cheerio`,
+  `css-select`, `cheerio-select`, and the `@crawlee/*` packages) is flagged
+  only because it depends on the vulnerable `css-what`. Paths:
+  `cheerio → cheerio-select → css-what@6.2.2` and
+  `crawlee → @crawlee/* → css-select → css-what@6.2.2`.
+- **Reachable usage:** selectors are hard-coded in this repository (extractors
+  and hydration). No selector string comes from a portal page, a config file
+  or a user. Page HTML is parsed as data; a hostile page can at most make the
+  parser spend stack/time on its own job record.
+- **Fix state:** `npm audit` offers no fix for 12 of the 16 entries
+  (`fixAvailable: false`). There is nothing safe to apply today.
+- **Mitigation:** the crawler runs unprivileged, in a container with
+  CPU/memory limits, and no parsed payload is executed.
 - **Owner:** repository owner.
-- **Expiry:** 2027-03-31, or when the `crawlee@4` migration (W17/W23) lands.
-- **Exit plan:** migrate adapters to crawlee 4 behind the existing provider
-  interface, run the deterministic suite plus live provider suite, then remove
-  this entry.
+- **Expiry:** 2027-03-31.
+- **Exit plan:** when a fixed `css-what` (or a `crawlee`/`cheerio` release
+  carrying it) is published, run `npm audit fix`, re-run both test suites,
+  then remove this entry.
 
-### 2. `minimatch` (transitive via crawlee) — moderate
-
-Covered by the crawlee entry: the advisory is reachable only through crawlee's
-glob handling of local paths. No user-controlled glob pattern is passed to it.
-
-### 3. `esbuild` 0.27.x — low (root and model-select, dev-only)
+### 2. `esbuild` 0.27.x — low (root and model-select, dev-only)
 
 - **Advisory:** arbitrary file read when the esbuild **development server** runs
   on Windows.
@@ -44,6 +52,13 @@ glob handling of local paths. No user-controlled glob pattern is passed to it.
   bundle `model-select`. No esbuild dev server is started by any script.
 - **Mitigation:** build-only usage; no network-facing dev server.
 - **Owner:** repository owner. **Expiry:** 2027-03-31.
+
+## Resolved since the previous audit
+
+- **`crawlee` 3.x advisories** (the old entry 1): resolved by the Crawlee 4
+  migration. The new Crawlee 4 chain is flagged only through `css-what`
+  (entry 1 above).
+- **`minimatch`**: no longer reported.
 
 ## Update process
 

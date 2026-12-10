@@ -2,16 +2,17 @@
 
 | Item | Value |
 | --- | --- |
-| Minimum supported Node.js | **22.13.0** |
+| Minimum supported Node.js | **22.15.0** |
 | Deployment / CI Node.js | **22.23.1** (`.nvmrc`, `Dockerfile`, systemd units) |
 | TypeScript syntax target | ES2022, `module: Node16`, ESM (`"type": "module"`) |
 | npm | 10.x (the version bundled with Node 22) |
 
-## Why 22.13.0 is the floor
+## Why 22.15.0 is the floor
 
 `node:sqlite` (`DatabaseSync`), used by the tracker, became available without a
-runtime flag in Node 22.13.0. Older 22.x releases require
-`--experimental-sqlite`, which the commands do not pass.
+runtime flag in Node 22.13.0; 22.15.0 is the declared floor because the
+current dependencies (Crawlee 4, TypeScript 7) require it. Older 22.x
+releases do not satisfy `engines`, which the commands do not override.
 
 The floor is a support statement, not a tested matrix: the repair environment
 executes 22.23.1 only. `tests/containment.spec.js` asserts that the running
