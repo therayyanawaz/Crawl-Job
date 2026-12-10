@@ -29,7 +29,7 @@ EnvironmentFile=/etc/crawl-job/env
 
 # nvm writes node/npm into ~/.nvm/versions/node/... which is NOT on the system
 # PATH. We set PATH explicitly to the exact Node binary directory.
-# This must match .nvmrc and package.json "engines" (>=22.13.0).
+# This must match .nvmrc and package.json "engines" (>=22.15.0).
 Environment="PATH=/home/crawl-job/.nvm/versions/node/v22.23.1/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # Tell Node.js the max heap size. 1536 MB = 1.5 GB, leaving ~0.5–2 GB for the

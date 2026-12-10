@@ -80,7 +80,7 @@ export async function runPreflight(): Promise<PreflightReport> {
     const { dependencies, engines } = readManifest();
 
     // 1. Runtime version
-    const requiredNode = engines?.node ?? '>=22.13.0';
+    const requiredNode = engines?.node ?? '>=22.15.0';
     const minimum = requiredNode.replace(/^[>=\s]+/, '');
     const nodeOk = satisfiesMinimum(process.versions.node, minimum);
     checks.push({
