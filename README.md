@@ -17,9 +17,9 @@ This project uses a tiered strategy so collection continues even when one source
 
 `docs/CAPABILITIES.md` is the generated list of what works, what proves it and
 where each part stops. It is rendered from `docs/CAPABILITIES.json`, and
-`npm run docs:check` fails when the page, the file paths, the test names or the
-improvement ledger stop agreeing with the repository — so a claim in these
-docs is checked, not just written.
+`npm run docs:check` fails when the page, the file paths or the test names stop
+agreeing with the repository — so a claim in these docs is checked, not just
+written.
 
 ## 🏗️ Crawl architecture
 
@@ -70,7 +70,7 @@ Headless tier (Playwright, conditional unless paid proxy)
 
 ## 🧰 Tech stack
 
-- Node.js 20+
+- Node.js 22.15.0 or later (`.nvmrc` pins per-machine version used for dev; `engines` in `package.json` is the floor)
 - TypeScript
 - Crawlee 4 + Playwright
 - PostgreSQL (`pg`)
@@ -144,18 +144,20 @@ npm run setup
 ```
 
 This launches an interactive CLI where you:
-1. Select your AI provider (Anthropic, OpenAI, Gemini, Ollama, Groq, and 15+ more)
-2. Enter your API key (validated live before saving)
+1. Select your AI provider (Anthropic, OpenAI, Gemini, Ollama, Groq, and more)
+2. Enter your API key (validated live before saving), or sign in with a ChatGPT subscription
 3. Select a model
 4. Config is saved to `.env.modelselect` automatically
 
 On next `npm start`, Crawl-Job reads `.env.modelselect` and uses your chosen provider.
 
+For a ChatGPT subscription, use the Codex entry (`openai-codex/...`). Run the setup tool's login command and sign in with the device code. No API key is needed.
+
 ### Manual Setup
 
 Create `.env.modelselect` in the project root:
 ```env
-MODEL_ID=anthropic/claude-sonnet-4-5
+MODEL_ID=anthropic/claude-sonnet-5-5
 ANTHROPIC_API_KEY=sk-ant-your-key-here
 ```
 
@@ -163,17 +165,19 @@ ANTHROPIC_API_KEY=sk-ant-your-key-here
 
 | Provider | Example Model ID | Needs API Key |
 |---|---|---|
-| Ollama (local) | `ollama/qwen2.5` | No |
-| LM Studio (local) | `lmstudio/llama3.3` | No |
-| Anthropic | `anthropic/claude-sonnet-4-5` | Yes |
-| OpenAI | `openai/gpt-5.1-codex` | Yes |
-| Google Gemini | `google/gemini-3-pro-preview` | Yes |
-| Groq | `groq/llama-3.3-70b-versatile` | Yes |
-| OpenRouter | `openrouter/anthropic/claude-sonnet-4-5` | Yes |
+| Ollama (local) | `ollama/qwen3.5` | No |
+| LM Studio (local) | `lmstudio/meta/llama-3.3-70b` | No |
+| Anthropic | `anthropic/claude-sonnet-5-5` | Yes |
+| OpenAI | `openai/gpt-6.2-astra` | Yes |
+| OpenAI Codex (ChatGPT subscription) | `openai-codex/gpt-6.2-astra` | No, sign in instead |
+| Google Gemini | `google/gemini-3.8-flash` | Yes |
+| Groq | `groq/openai/gpt-oss-120b` | Yes |
+| OpenRouter | `openrouter/anthropic/claude-sonnet-5.5` | Yes |
 | Mistral | `mistral/mistral-large-latest` | Yes |
-| xAI / Grok | `xai/grok-3` | Yes |
+| xAI / Grok | `xai/grok-4.7` | Yes |
 | Z.AI / GLM | `zai/glm-5` | Yes |
-| + 9 more | Run `npm run setup:list` | — |
+| Custom server (OpenAI or Anthropic style) | `custom/<your-model-name>` | Optional; set `CUSTOM_BASE_URL` and `CUSTOM_API_STYLE` |
+| + more | Run `npm run setup:list` | — |
 
 ### Backward Compatibility
 
