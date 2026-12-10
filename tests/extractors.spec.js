@@ -67,7 +67,15 @@ function fakeContext(page, options = {}) {
             for (let index = 0; index < count; index++) {
                 enqueued.push(urls[index] ?? `generated-${index}`);
             }
-            return { processedRequests: enqueued.slice(-count).map((url) => ({ url })) };
+            return { addedRequests: enqueued.slice(-count).map((url) => ({ url })) };
+        },
+        addRequests: async (requests) => {
+            const urls = (requests ?? []).map((r) => (typeof r === "string" ? r : r.url));
+            const count = options.enqueueCount ?? urls.length;
+            for (let index = 0; index < count; index++) {
+                enqueued.push(urls[index] ?? `generated-${index}`);
+            }
+            return { addedRequests: enqueued.slice(-count).map((url) => ({ url })) };
         },
         pushData: async () => {},
         log: {

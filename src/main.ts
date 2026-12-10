@@ -20,7 +20,7 @@
  *  • All data is inserted into the `crawl_job` database via PostgreSQL.
  */
 
-import { PlaywrightCrawler, ProxyConfiguration, log } from 'crawlee';
+import { PlaywrightCrawler, ProxyConfiguration, Session, SessionPool, playwrightBrowserPool, log } from 'crawlee';
 import { router } from './routes.js';
 import { fetchAllFreeProxies } from './utils/freeProxyFetcher.js';
 import { validateProxies, revalidatePool, ValidatedProxy } from './utils/proxyValidator.js';
@@ -141,9 +141,6 @@ function getSearchQueries(): SearchQuery[] {
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
-
-/** W25: which proxy carried a request, keyed by Crawlee's request id. */
-const lastProxyByRequest = new Map<string, string>();
 
 function markDomainSlotAcquired(request: any, domain: string, leaseId: string | null): void {
     request.userData = request.userData ?? {};
@@ -273,18 +270,29 @@ async function runHeadlessCrawler(
     // W25: selection reads the live pool, so rotation and crawling cannot diverge.
     proxyPool.replaceAll(validPool.map((p) => p.url));
     log.info(`[Proxy] Pool seeded with ${proxyPool.size} proxies.`);
+    // Crawlee v4: proxies live on the session pool. Each new session draws a
+    // proxy from the live pool; its URL is remembered by session id so session
+    // retirement crediting (failures) reads the same value.
     const proxyConfiguration = new ProxyConfiguration({
-        newUrlFunction: (_sessionId, options) => {
+        newUrlFunction: () => {
             const chosen = proxyPool.choose();
             if (!chosen) {
-                log.warning('[Proxy] No proxy currently available — request will go direct.');
+                log.warning('[Proxy] No proxy currently available — session will go direct.');
                 return null;
             }
-            // Remember which proxy carried the request so its outcome credits it.
-            const key = (options?.request as any)?.id;
-            if (key) lastProxyByRequest.set(key, chosen);
             return chosen;
         },
+    });
+    const sessionPool = new SessionPool({
+        maxPoolSize: Math.max(validPool.length * 3, 30),
+        sessionOptions: {
+            maxUsageCount: hasPaidProxy ? 30 : 10,  // paid proxies can sustain more reuse
+            maxErrorScore: 2,
+        },
+        createSessionFunction: async (opts) => new Session({
+            ...opts?.sessionOptions,
+            proxyInfo: await proxyConfiguration.newProxyInfo(),
+        }),
     });
 
     // ── Background timers ─────────────────────────────────────────────────────
@@ -345,21 +353,12 @@ const maxConcurrency = hasPaidProxy
         { width: 1280, height: 720 },
     ];
 
-    const crawler = new PlaywrightCrawler({
-        requestHandler: router,
-        proxyConfiguration,
+    // Crawlee v4: a supplied browser pool is borrowed (the crawler does not
+    // tear it down), so launch options move into the factory and both pools
+    // are disposed after the run.
+    const browserPool = playwrightBrowserPool({
         headless: true,
-
-        browserPoolOptions: {
-            useFingerprints: true,
-        },
-        sessionPoolOptions: {
-            maxPoolSize: Math.max(validPool.length * 3, 30),
-            sessionOptions: {
-                maxUsageCount: hasPaidProxy ? 30 : 10,  // paid proxies can sustain more reuse
-                maxErrorScore: 2,
-            },
-        },
+        useFingerprints: true,
         launchContext: {
             launchOptions: {
                 args: [
@@ -373,15 +372,23 @@ const maxConcurrency = hasPaidProxy
                 ],
             },
         },
+    });
+    const crawler = new PlaywrightCrawler({
+        requestHandler: router,
+        browserPool,
+        sessionPool,
 
         maxConcurrency,
         minConcurrency: 1,
         maxRequestRetries: hasPaidProxy ? 5 : 2,
         requestHandlerTimeoutSecs: 120,
+        // v4 times navigation separately from the handler. The slowest sites
+        // get the 60 s navigation budget below; this covers hooks + navigation.
+        navigationTimeoutSecs: 120,
 
         // ── Pre-Navigation Hook ───────────────────────────────────────────────
         preNavigationHooks: [
-            async ({ request, log: hookLog, page, session }, gotoOptions) => {
+            async ({ request, log: hookLog, page, session, gotoOptions }) => {
                 recordRequestStarted();
 
                 // ── SSRF GUARD: Validate URL before navigation ─────────────────────
@@ -402,7 +409,7 @@ const maxConcurrency = hasPaidProxy
                     const requestHost = new URL(request.url).hostname;
                     const cookies = await page.context().cookies();
                     const foreignCookies = cookies.filter(
-                        c => c.domain && !requestHost.endsWith(c.domain.replace(/^\./, ''))
+                        (c: { domain?: string }) => c.domain && !requestHost.endsWith(c.domain.replace(/^\./, ''))
                     );
                     if (foreignCookies.length > 0) {
                         hookLog.debug(`[CookieFix] Clearing ${foreignCookies.length} cross-domain cookies for ${requestHost}`);
@@ -478,8 +485,8 @@ const maxConcurrency = hasPaidProxy
                     const navTimeout =
                         config.riskLevel === 'HIGH' ? 60_000 :
                             config.riskLevel === 'MEDIUM' ? 45_000 : 30_000;
-                    gotoOptions.timeout = navTimeout;
-                    gotoOptions.waitUntil = 'domcontentloaded';
+                    (gotoOptions as { timeout?: number }).timeout = navTimeout;
+                    (gotoOptions as { waitUntil?: string }).waitUntil = 'domcontentloaded';
                     markRequestStart(request);
                 } catch (err) {
                     await releaseDomainSlotIfAcquired(request);
@@ -490,16 +497,14 @@ const maxConcurrency = hasPaidProxy
 
         // ── Post-Navigation Hook ──────────────────────────────────────────────
         postNavigationHooks: [
-            async ({ request, response, page, log: hookLog }) => {
+            async ({ request, response, page, log: hookLog, session }) => {
                 try {
                     const latencyMs = getRequestLatencyMs(request);
                     recordRequestSuccess(latencyMs ?? undefined);
 
-                    // W25: credit or quarantine the proxy that actually carried this request.
-                    const requestKey: string | undefined = (request as any).id;
-                    const usedProxy = requestKey ? lastProxyByRequest.get(requestKey) : undefined;
+                    // W25: credit the session's proxy (v4 assigns proxies per session).
+                    const usedProxy = (session as { proxyInfo?: { url?: string } } | undefined)?.proxyInfo?.url;
                     if (usedProxy) {
-                        if (requestKey) lastProxyByRequest.delete(requestKey);
                         const badStatus = response ? (detectRateLimitByStatus(response) || [403, 407].includes(response.status())) : false;
                         const pageBlocked = page ? await isBlocked(page).catch(() => false) : false;
                         if (badStatus || pageBlocked) proxyPool.recordFailure(usedProxy);
@@ -626,6 +631,9 @@ const maxConcurrency = hasPaidProxy
         clearInterval(proxyTimer);
         clearInterval(monitorTimer);
         clearInterval(healthTimer);
+        // Borrowed pools are ours to shut down (Crawlee v4).
+        await browserPool.destroy().catch(() => {});
+        await sessionPool.teardown().catch(() => {});
     }
 }
 

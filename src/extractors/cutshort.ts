@@ -23,7 +23,7 @@ import { readStructuredJob } from './structured.js';
 const MAX_PAGES = 5;
 
 export async function extractCutshortHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
     const evidence = await readEvidence(page, url);
     const signals = classifyPageSignals(evidence);
@@ -56,7 +56,7 @@ export async function extractCutshortHub(context: PlaywrightCrawlingContext): Pr
         label: 'CUTSHORT_DETAIL',
         strategy: 'same-hostname'
     }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     const currentUrl = new URL(url);
     const currentPage = Number(currentUrl.searchParams.get('page') ?? '1') || 1;
@@ -64,7 +64,7 @@ export async function extractCutshortHub(context: PlaywrightCrawlingContext): Pr
 
     if (!capReached) {
         currentUrl.searchParams.set('page', String(currentPage + 1));
-        await enqueueLinks({ urls: [currentUrl.toString()], label: 'CUTSHORT_HUB' }).catch(() => null);
+        await addRequests([currentUrl.toString()], { label: 'CUTSHORT_HUB' }).catch(() => null);
     }
 
     log.info(`[Cutshort-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);

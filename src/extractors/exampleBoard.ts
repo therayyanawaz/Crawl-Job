@@ -20,7 +20,7 @@ import type { HubOutcome } from './outcome.js';
 export async function extractExampleBoard(
     context: PlaywrightCrawlingContext
 ): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
 
     log.info(`[ExampleBoard] Processing hub page: ${url}`);
@@ -52,12 +52,12 @@ export async function extractExampleBoard(
         label: 'JOB_DETAIL',
         strategy: 'same-domain'
     }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     const nextHref = await page.getAttribute('.pagination-next', 'href').catch(() => null);
     if (nextHref) {
         const nextUrl = new URL(nextHref, url).toString();
-        await enqueueLinks({ urls: [nextUrl], label: 'BOARD_HUB' }).catch(() => null);
+        await addRequests([nextUrl], { label: 'BOARD_HUB' }).catch(() => null);
         log.info(`[ExampleBoard] Next page: ${nextUrl}`);
     }
 

@@ -22,7 +22,7 @@ import { readStructuredJob } from './structured.js';
 const MAX_PAGES = 5;
 
 export async function extractTimesJobsHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
     const evidence = await readEvidence(page, url);
     const signals = classifyPageSignals(evidence);
@@ -55,7 +55,7 @@ export async function extractTimesJobsHub(context: PlaywrightCrawlingContext): P
         label: 'TIMESJOBS_DETAIL',
         strategy: 'same-hostname'
     }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     const currentUrl = new URL(url);
     const currentPage = Number(currentUrl.searchParams.get('sequence') ?? '1') || 1;
@@ -63,7 +63,7 @@ export async function extractTimesJobsHub(context: PlaywrightCrawlingContext): P
 
     if (!capReached) {
         currentUrl.searchParams.set('sequence', String(currentPage + 1));
-        await enqueueLinks({ urls: [currentUrl.toString()], label: 'TIMESJOBS_HUB' }).catch(() => null);
+        await addRequests([currentUrl.toString()], { label: 'TIMESJOBS_HUB' }).catch(() => null);
     }
 
     log.info(`[TimesJobs-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);

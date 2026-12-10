@@ -30,7 +30,7 @@ export function isWellfoundDetailUrl(rawUrl: string): boolean {
 }
 
 export async function extractWellfoundHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
 
     log.info(`[Wellfound-Hub] Processing: ${url}`);
@@ -68,8 +68,8 @@ export async function extractWellfoundHub(context: PlaywrightCrawlingContext): P
         });
     }
 
-    const enqueuedResult = await enqueueLinks({ urls: detailUrls, label: 'WELLFOUND_DETAIL' }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueuedResult = await addRequests(detailUrls, { label: 'WELLFOUND_DETAIL' }).catch(() => null);
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     log.info(`[Wellfound-Hub] ${cards} link(s), ${enqueued} detail URL(s).`);
 

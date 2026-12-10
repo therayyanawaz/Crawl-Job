@@ -46,7 +46,7 @@ export function isLinkedInDetailUrl(rawUrl: string): boolean {
 }
 
 export async function extractLinkedInHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
 
     log.info(`[LinkedIn-Hub] Processing: ${url}`);
@@ -113,8 +113,8 @@ export async function extractLinkedInHub(context: PlaywrightCrawlingContext): Pr
     const uniqueUrls = [...new Set(detailUrls)];
     let enqueued = 0;
     if (uniqueUrls.length > 0) {
-        const result = await enqueueLinks({ urls: uniqueUrls, label: 'LINKEDIN_DETAIL' }).catch(() => null);
-        enqueued = result?.processedRequests.length ?? 0;
+        const result = await addRequests(uniqueUrls, { label: 'LINKEDIN_DETAIL' }).catch(() => null);
+        enqueued = result?.addedRequests.length ?? 0;
     }
 
     log.info(`[LinkedIn-Hub] ${cards} card(s), ${enqueued} detail URL(s), ${withoutId} without an id.`);
@@ -136,7 +136,7 @@ export async function extractLinkedInHub(context: PlaywrightCrawlingContext): Pr
     if (!capReached && !wallVisible) {
         const nextUrl = new URL(url);
         nextUrl.searchParams.set('start', String(currentStart + LINKEDIN_PAGE_SIZE));
-        await enqueueLinks({ urls: [nextUrl.toString()], label: 'LINKEDIN_HUB' }).catch(() => null);
+        await addRequests([nextUrl.toString()], { label: 'LINKEDIN_HUB' }).catch(() => null);
     } else if (wallVisible) {
         log.info('[LinkedIn-Hub] Login wall visible — public results exhausted.');
     }

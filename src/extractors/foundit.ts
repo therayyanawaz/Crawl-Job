@@ -23,7 +23,7 @@ const MAX_PAGES = 5;
 const FOUNDIT_PAGE_SIZE = 15;
 
 export async function extractFounditHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
     const evidence = await readEvidence(page, url);
     const signals = classifyPageSignals(evidence);
@@ -56,7 +56,7 @@ export async function extractFounditHub(context: PlaywrightCrawlingContext): Pro
         label: 'FOUNDIT_DETAIL',
         strategy: 'same-hostname'
     }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     const currentUrl = new URL(url);
     const currentStart = Number(currentUrl.searchParams.get('start') ?? '0') || 0;
@@ -65,7 +65,7 @@ export async function extractFounditHub(context: PlaywrightCrawlingContext): Pro
 
     if (!capReached) {
         currentUrl.searchParams.set('start', String(currentStart + FOUNDIT_PAGE_SIZE));
-        await enqueueLinks({ urls: [currentUrl.toString()], label: 'FOUNDIT_HUB' }).catch(() => null);
+        await addRequests([currentUrl.toString()], { label: 'FOUNDIT_HUB' }).catch(() => null);
     }
 
     log.info(`[Foundit-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);

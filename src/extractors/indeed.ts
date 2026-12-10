@@ -49,7 +49,7 @@ async function humanScroll(page: PlaywrightCrawlingContext['page']): Promise<voi
 }
 
 export async function extractIndeedHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
 
     log.info(`[Indeed-Hub] Processing: ${url}`);
@@ -100,8 +100,8 @@ export async function extractIndeedHub(context: PlaywrightCrawlingContext): Prom
     let enqueued = 0;
 
     if (detailUrls.length > 0) {
-        const result = await enqueueLinks({ urls: detailUrls, label: 'INDEED_DETAIL' }).catch(() => null);
-        enqueued = result?.processedRequests.length ?? 0;
+        const result = await addRequests(detailUrls, { label: 'INDEED_DETAIL' }).catch(() => null);
+        enqueued = result?.addedRequests.length ?? 0;
     }
 
     const skipped = Math.max(0, cards - detailUrls.length);
@@ -116,7 +116,7 @@ export async function extractIndeedHub(context: PlaywrightCrawlingContext): Prom
         const nextStart = currentStart + INDEED_PAGE_SIZE;
         const nextUrl = new URL(url);
         nextUrl.searchParams.set('start', String(nextStart));
-        await enqueueLinks({ urls: [nextUrl.toString()], label: 'INDEED_HUB' }).catch(() => null);
+        await addRequests([nextUrl.toString()], { label: 'INDEED_HUB' }).catch(() => null);
         log.info(`[Indeed-Hub] Next page enqueued (start=${nextStart}).`);
     } else {
         log.info(`[Indeed-Hub] Page cap (${MAX_INDEED_PAGES}) reached.`);

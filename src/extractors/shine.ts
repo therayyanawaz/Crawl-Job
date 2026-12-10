@@ -22,7 +22,7 @@ import { readStructuredJob } from './structured.js';
 const MAX_PAGES = 5;
 
 export async function extractShineHub(context: PlaywrightCrawlingContext): Promise<HubOutcome> {
-    const { page, request, enqueueLinks, log } = context;
+    const { page, request, enqueueLinks, addRequests, log } = context;
     const url = request.loadedUrl ?? request.url;
     const evidence = await readEvidence(page, url);
     const signals = classifyPageSignals(evidence);
@@ -55,7 +55,7 @@ export async function extractShineHub(context: PlaywrightCrawlingContext): Promi
         label: 'SHINE_DETAIL',
         strategy: 'same-hostname'
     }).catch(() => null);
-    const enqueued = enqueuedResult?.processedRequests.length ?? 0;
+    const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
     const pageMatch = url.match(/\/page-(\d+)\//);
     const currentPage = pageMatch ? Number(pageMatch[1]) : 1;
@@ -71,7 +71,7 @@ export async function extractShineHub(context: PlaywrightCrawlingContext): Promi
             parsed.pathname = parsed.pathname.replace(/\/?$/, `/page-${nextPage}/`);
             nextUrl = parsed.toString();
         }
-        await enqueueLinks({ urls: [nextUrl], label: 'SHINE_HUB' }).catch(() => null);
+        await addRequests([nextUrl], { label: 'SHINE_HUB' }).catch(() => null);
     }
 
     log.info(`[Shine-Hub] ${cards} card(s), ${enqueued} detail URL(s).`);
