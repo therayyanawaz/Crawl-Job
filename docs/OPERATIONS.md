@@ -124,7 +124,7 @@ npm run benchmark:large
 ```
 
 Artifacts are written to `storage/benchmarks/kpi-<profile>.json`.
-See `docs/BENCHMARKS.md` for profile details.
+Inputs live in `testdata/benchmark/` (`small.json`, `medium.json`, `large.json`).
 
 ## 7. Runtime Artifacts to Monitor
 
