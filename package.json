@@ -29,6 +29,8 @@
     "deploy:check": "node scripts/verify-deploy.mjs",
     "docs:check": "node scripts/check-docs.mjs",
     "docs:write": "node scripts/check-docs.mjs --write",
+    "handoff": "node scripts/handoff.mjs",
+    "handoff:check": "node scripts/handoff.mjs --check",
     "test": "npm run build && node tests/run.mjs",
     "test:verbose": "npm run build && node tests/run.mjs --verbose",
     "test:watch": "node --watch tests/run.mjs",

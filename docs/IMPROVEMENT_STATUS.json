@@ -1718,7 +1718,7 @@
         "README.md",
         "tests/documentationTruth.spec.js"
       ],
-      "commit": null,
+      "commit": "3240d9f",
       "blockers": [
         "The registry is maintained by hand: the checker proves its references resolve and its statuses carry limitations, not that a status is the right one.",
         "Link and script checks cover the guides listed in check-docs.mjs; ADRs and the work log are not scanned.",
