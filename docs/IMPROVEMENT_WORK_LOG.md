@@ -740,3 +740,38 @@ fake Playwright pages.
 
 **Not checked:** no live board was contacted, so the current selectors are not
 confirmed. No PostgreSQL, so the ingest side of the pipeline still skips.
+
+## W47 — A handoff a reviewer can check
+
+**Status:** verified (code, tests, docs). **Not yet exercised:** no package has
+been sent to an external reviewer.
+
+`npm run handoff` packages the changed files only: an allow-list of
+`src/`, `tests/`, `scripts/`, `docs/`, `config/`, `deploy/` and `migrations/`
+plus a few root files. `.env*` at any depth, `storage/`, `reports/`, `logs/`,
+`data/`, `dist/`, `artifacts/`, `node_modules/` and `.git/` cannot enter.
+`MANIFEST.json` records each file's SHA-256 and the head commit; `REVIEW.md`
+opens with what the package does not prove and names the pending work packages.
+A credential in an included file stops the build with exit 2 and writes no
+package. `npm run handoff:check <folder>` re-hashes a package and fails on a
+changed, missing or added file.
+
+Four defects found in review and fixed here: the secret scan refused the handoff
+suite's own fake credential URL (the literal is now built at run time); `--check`
+with no folder built a package instead of exiting 2; a rebuild into the same
+folder failed its own check because stale files stayed; and a refused build left
+copied files behind with no manifest (files are now staged and swapped in only on
+success). A nested env file such as `src/.env.local` also no longer passes the
+allow-list.
+
+The W46 ledger entry had no commit, which failed `docs:check`; it now records
+`3240d9f`.
+
+**Checked:** `npx tsc --noEmit` exit 0; `node tests/run.mjs` → 417 passed,
+0 failed, 5 skipped; `npm run docs:check` → OK, 7 agreements across 8 guides and
+14 capabilities. The CLI was run by hand: a package builds, passes its own
+check, rebuilds into the same folder and still passes, and `--check` with no
+folder exits 2.
+
+**Not checked:** no reviewer has received a package. The secret scan uses fixed
+patterns, so a credential that matches none of them would pass.

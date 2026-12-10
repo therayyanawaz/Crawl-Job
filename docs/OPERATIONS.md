@@ -314,3 +314,23 @@ may run one:
 Until a canary has run, the selector-based extraction of every board is
 **unverified against the live site**. The fixture suite proves the decision
 logic, not the current HTML.
+
+## Handing work to a reviewer (W47)
+
+`npm run handoff` writes a review package to `storage/handoff/<timestamp>/`.
+The package holds only the files that changed, a `MANIFEST.json` with their
+SHA-256 hashes, and a `REVIEW.md` that starts with what the package does not
+prove.
+
+- Only these paths can enter: `src/`, `tests/`, `scripts/`, `docs/`,
+  `config/`, `deploy/`, `migrations/`, plus a few root files.
+- `.env*` at any depth, `storage/`, `reports/`, `logs/`, `data/`, `dist/`,
+  `artifacts/`, `node_modules/` and `.git/` can never enter.
+- If one included file matches a credential pattern, the build stops with
+  exit 2 and writes no package.
+- `npm run handoff:check <folder>` re-hashes a package. It exits 1 when a file
+  changed, is missing or was added after handoff, and 2 when no folder is
+  given.
+
+`npm run handoff -- --base <commit>` packages a commit range instead of the
+working tree.

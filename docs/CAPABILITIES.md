@@ -22,7 +22,7 @@ limit; `manual` needs a human step; `not_implemented` does not exist.
 | **Paid API cost ceilings and admission control**<br>`ops.cost` | partial | `src/utils/costGuard.ts`<br>`src/utils/paidAdmission.ts` | `tests/admission.spec.js`<br>`tests/costLedger.spec.js` |
 | **Database export and schema migrations**<br>`data.export` | implemented | `src/db/migrate.ts`<br>`src/maintenance.ts`<br>`src/db/migrations.ts` | `tests/migrations.spec.js` |
 | **Deterministic test runner with an opt-in live suite**<br>`qa.tests` | implemented | `tests/run.mjs` | `tests/ciGate.spec.js` |
-| **Boundary for handing work to an external reviewing agent**<br>`review.external_agent` | not_implemented | `docs/IMPROVEMENT_STATUS.json` | - |
+| **Boundary for handing work to an external reviewing agent**<br>`review.external_agent` | implemented | `scripts/handoff.mjs`<br>`tests/handoffBoundary.spec.js` | `tests/handoffBoundary.spec.js` |
 
 ## Limitations
 
@@ -101,6 +101,9 @@ limit; `manual` needs a human step; `not_implemented` does not exist.
 
 ### Boundary for handing work to an external reviewing agent (`review.external_agent`)
 
-- Status: **not_implemented**
-- Planned for W47; no handoff package exists yet.
+- Status: **implemented**
+- The package carries text files only: no repository history, no environment and no running system.
+- The secret scan uses fixed patterns and refuses the whole package rather than redacting one file, so a false match means no package.
+- The manifest proves which files were handed over, not that they work; the reviewer still runs the documented commands.
+- No package has been handed to an external reviewer yet, so the review path itself is untested.
 

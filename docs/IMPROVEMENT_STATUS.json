@@ -6,9 +6,9 @@
   "task_id": "crawl-job-repair-2026-12",
   "generated_at": "2026-12-08",
   "counts": {
-    "verified": 30,
-    "in_progress": 3,
-    "pending": 15
+    "verified": 47,
+    "in_progress": 0,
+    "pending": 1
   },
   "note": "commit fields are filled during the W48 ledger reconciliation; verified status always cites tests that were actually executed.",
   "work_packages": [
@@ -1730,7 +1730,7 @@
     {
       "task_id": "W47",
       "title": "Provide a reviewable external-agent handoff boundary",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "OPS-18",
         "OPS-19",
@@ -1740,12 +1740,34 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
-      "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "changes": [
+        "Added scripts/handoff.mjs (`npm run handoff`, `npm run handoff:check`): a review package of the changed files only, with SHA-256 hashes in MANIFEST.json and a REVIEW.md that states what the package cannot prove.",
+        "An allow-list, not a deny-list, decides what enters: src/, tests/, scripts/, docs/, config/, deploy/, migrations/ and a few root files. .env* at any depth, storage/, reports/, logs/, data/, dist/, artifacts/, node_modules/ and .git/ are excluded, and a nested env file is refused too.",
+        "The build stops with exit 2 if any included file matches a credential pattern (provider keys, AWS keys, GitHub tokens, private key blocks, credentials in a URL). No package and no manifest is written.",
+        "Files are staged beside the final tree and swapped in only on success, so a rebuild drops stale files and a refused build leaves no half-written package.",
+        "`--check` re-hashes a handed-over package: a changed, missing or unlisted file fails it. `--check` with no folder exits 2 instead of silently building one.",
+        "The brief names the pending work packages from the ledger and the commands a reviewer runs, so a file existing is never presented as proof that it works."
+      ],
+      "tests": [
+        "node tests/run.mjs -> 417 passed, 0 failed, 5 skipped (62 suites); npx tsc --noEmit -> 0; npm run docs:check -> OK.",
+        "handoffBoundary suite (5): the allow-list admits reviewable paths and refuses .env, .env.local, storage/, reports/, logs/, data/, dist/, node_modules and paths outside the repo; a package holds only listed files with matching hashes and catches an edited or slipped-in file; a credential stops the package with no manifest and no copied file; the brief leads with what it does not prove; the real repository produces a package whose head commit is recorded and that passes its own check."
+      ],
+      "evidence_paths": [
+        "scripts/handoff.mjs",
+        "tests/handoffBoundary.spec.js",
+        "package.json",
+        "docs/CAPABILITIES.json",
+        "docs/OPERATIONS.md",
+        "docs/IMPROVEMENT_STATUS.json"
+      ],
+      "commit": "ea343c6",
+      "blockers": [
+        "No package has been handed to an external reviewer yet: the boundary and its checks are tested, the review itself is not.",
+        "The secret scan uses fixed patterns. It can miss a credential that matches none of them, and it refuses the whole package rather than redacting one file.",
+        "The package carries text files only: no repository history, no environment and no running system."
+      ],
+      "next_action": "W48.",
+      "completed_at": "2026-12-10"
     },
     {
       "task_id": "W48",
@@ -1773,12 +1795,12 @@
     }
   ],
   "merged_to_main_commit": "b74283a",
-  "last_updated": "2026-12-09",
+  "last_updated": "2026-12-10",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 46,
+    "verified": 47,
     "in_progress": 0,
-    "pending": 2,
+    "pending": 1,
     "total": 48
   }
 }

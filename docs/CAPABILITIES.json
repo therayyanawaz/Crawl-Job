@@ -223,13 +223,19 @@
     {
       "id": "review.external_agent",
       "name": "Boundary for handing work to an external reviewing agent",
-      "status": "not_implemented",
+      "status": "implemented",
       "where": [
-        "docs/IMPROVEMENT_STATUS.json"
+        "scripts/handoff.mjs",
+        "tests/handoffBoundary.spec.js"
       ],
-      "verified_by": [],
+      "verified_by": [
+        "tests/handoffBoundary.spec.js"
+      ],
       "limitations": [
-        "Planned for W47; no handoff package exists yet."
+        "The package carries text files only: no repository history, no environment and no running system.",
+        "The secret scan uses fixed patterns and refuses the whole package rather than redacting one file, so a false match means no package.",
+        "The manifest proves which files were handed over, not that they work; the reviewer still runs the documented commands.",
+        "No package has been handed to an external reviewer yet, so the review path itself is untested."
       ]
     }
   ]
