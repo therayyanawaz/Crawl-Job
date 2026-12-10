@@ -67,7 +67,8 @@ export interface ReplaySummary {
 
 /**
  * Re-attempts each recorded failure once through the bounded retry budget.
- * Recovered entries are dropped; the rest are rewritten atomically.
+ * Recovered entries are dropped; the rest are rewritten atomically. A line that
+ * cannot be parsed is kept verbatim: corrupt state is reported, never deleted.
  */
 export async function replayFailures(
     options: PersistRetryOptions = {},
@@ -75,7 +76,19 @@ export async function replayFailures(
 ): Promise<ReplaySummary> {
     const run = persist ?? ((job: StorableJob, opts: PersistRetryOptions) =>
         persistWithRetry(job, opts).then((r) => r.result));
+    const file = deadLetterPath();
     const entries = readFailures();
+    const unparsable: string[] = [];
+    if (fs.existsSync(file)) {
+        for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+            if (!line.trim()) continue;
+            try {
+                JSON.parse(line);
+            } catch {
+                unparsable.push(line);
+            }
+        }
+    }
     const failing: DeadLetterEntry[] = [];
     let recovered = 0;
 
@@ -85,12 +98,12 @@ export async function replayFailures(
         else failing.push(entry);
     }
 
-    const file = deadLetterPath();
-    if (failing.length === 0) {
+    const lines = [...failing.map((e) => JSON.stringify(e)), ...unparsable];
+    if (lines.length === 0) {
         fs.rmSync(file, { force: true });
     } else {
         const tmp = file + '.tmp';
-        fs.writeFileSync(tmp, failing.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+        fs.writeFileSync(tmp, lines.join('\n') + '\n', 'utf8');
         fs.renameSync(tmp, file);
     }
 
