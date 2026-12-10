@@ -1,7 +1,7 @@
 /** W47 — the handoff package is bounded, refuses credentials and is verifiable. */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -105,6 +105,62 @@ tests.push({
         }
         // A nested env file is never reviewable, even when its content looks harmless.
         if (isAllowed('src/.env.local')) throw new Error('a nested env file was reviewable');
+    },
+});
+
+tests.push({
+    name: 'a hostile manifest cannot make the check read outside the package',
+    run: async () => {
+        const dir = fixture();
+        const out = outDir(dir);
+        buildPackage({ projectRoot: dir, outDir: out, files: ['src/thing.ts'] });
+
+        // A secret lives beside the package; a traversal entry must not reach it.
+        writeFileSync(path.join(dir, 'outside.txt'), 'SECRET_OUTSIDE\n');
+        const manifestPath = path.join(out, 'MANIFEST.json');
+        const real = JSON.parse(readFileSync(manifestPath, 'utf8'));
+        const good = real.files[0];
+        const hostile = [
+            '../outside.txt',
+            '../../outside.txt',
+            '..\\outside.txt',
+            path.join(dir, 'outside.txt'),
+            'C:/Windows/win.ini',
+            '/etc/hostname',
+        ];
+        for (const entry of hostile) {
+            writeFileSync(manifestPath, JSON.stringify({
+                ...real,
+                files: [...real.files, { ...good, path: entry }],
+            }));
+            const result = checkPackage(out);
+            if (result.ok) throw new Error('a package with path ' + entry + ' verified');
+            if (!result.problems.some((p) => /outside the package/.test(p))) {
+                throw new Error('path ' + entry + ' was not named as outside the package: ' + result.problems.join('; '));
+            }
+        }
+
+        // A symlink inside files/ is not a listed regular file.
+        writeFileSync(path.join(out, 'files', 'src', 'link.ts'), 'x');
+        rmSync(path.join(out, 'files', 'src', 'link.ts'));
+        try {
+            symlinkSync(path.join(dir, 'outside.txt'), path.join(out, 'files', 'src', 'link.ts'));
+            writeFileSync(manifestPath, JSON.stringify({
+                ...real,
+                files: [...real.files, { ...good, path: 'src/link.ts' }],
+            }));
+            const linked = checkPackage(out);
+            if (linked.ok) throw new Error('a symlink was accepted');
+            if (!linked.problems.some((p) => /not a regular file/.test(p))) throw new Error('the symlink was not named');
+        } catch (error) {
+            if (error.code !== 'EPERM') throw error;
+        }
+
+        // A manifest that is not a manifest fails closed instead of throwing.
+        writeFileSync(manifestPath, 'not json');
+        if (checkPackage(out).ok) throw new Error('invalid JSON verified');
+        writeFileSync(manifestPath, JSON.stringify({ files: 'nope' }));
+        if (checkPackage(out).ok) throw new Error('a missing files list verified');
     },
 });
 

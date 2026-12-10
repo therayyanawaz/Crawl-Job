@@ -27,7 +27,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -216,26 +216,76 @@ export function renderBrief(manifest) {
     return lines.join('\n') + '\n';
 }
 
+/**
+ * Resolve a manifest-supplied path under `base`, or return null when it would
+ * escape. A package is opened by the person receiving it, so the manifest is
+ * untrusted input: `../../../etc/passwd`, `C:/Windows/...`, `..\x` and an
+ * absolute path must all be refused before any read happens.
+ */
+function resolveInside(base, rel) {
+    if (typeof rel !== 'string' || rel.length === 0) return null;
+    if (rel.includes('\0')) return null;
+    if (rel.startsWith('/') || rel.startsWith('\\')) return null;
+    if (/^[A-Za-z]:/.test(rel)) return null;
+    const parts = rel.split(/[\\/]+/);
+    if (parts.some((part) => part === '..')) return null;
+    const abs = path.resolve(base, rel);
+    const inside = path.relative(base, abs);
+    if (inside === '' || inside.startsWith('..') || path.isAbsolute(inside)) return null;
+    return abs;
+}
+
 export function checkPackage(dir) {
     const manifestPath = path.join(dir, 'MANIFEST.json');
     if (!existsSync(manifestPath)) return { ok: false, problems: ['MANIFEST.json is missing'] };
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
+    let manifest;
+    try {
+        manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    } catch {
+        return { ok: false, problems: ['MANIFEST.json is not valid JSON'] };
+    }
+    if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.files)) {
+        return { ok: false, problems: ['MANIFEST.json has no files list'] };
+    }
+
+    const filesDir = path.join(dir, 'files');
     const problems = [];
+    const listed = new Set();
+
     for (const file of manifest.files) {
-        const abs = path.join(dir, 'files', file.path);
-        if (!existsSync(abs)) {
-            problems.push(file.path + ' is listed but missing');
+        const rel = file && typeof file === 'object' ? file.path : undefined;
+        const abs = resolveInside(filesDir, rel);
+        if (!abs) {
+            problems.push(String(rel) + ' is listed with a path outside the package');
             continue;
         }
-        if (sha256(readFileSync(abs)) !== file.sha256) problems.push(file.path + ' does not match its recorded hash');
+        if (typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256)) {
+            problems.push(String(rel) + ' has no usable sha256 in the manifest');
+            continue;
+        }
+        listed.add(abs);
+        let stat;
+        try {
+            stat = lstatSync(abs);
+        } catch {
+            problems.push(rel + ' is listed but missing');
+            continue;
+        }
+        // A symlink could point out of the package after the manifest was written.
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+            problems.push(rel + ' is not a regular file');
+            continue;
+        }
+        if (sha256(readFileSync(abs)) !== file.sha256) problems.push(rel + ' does not match its recorded hash');
     }
-    const filesDir = path.join(dir, 'files');
+
     if (existsSync(filesDir)) {
         const walk = (current) => {
             for (const entry of readdirSync(current, { withFileTypes: true })) {
                 const abs = path.join(current, entry.name);
                 if (entry.isDirectory()) walk(abs);
-                else if (!manifest.files.some((f) => path.join(filesDir, f.path) === abs)) {
+                else if (!listed.has(path.resolve(abs))) {
                     problems.push(path.relative(filesDir, abs) + ' is present but not listed');
                 }
             }

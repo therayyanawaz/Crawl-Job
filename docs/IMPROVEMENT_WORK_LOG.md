@@ -767,7 +767,16 @@ allow-list.
 The W46 ledger entry had no commit, which failed `docs:check`; it now records
 `3240d9f`.
 
-**Checked:** `npx tsc --noEmit` exit 0; `node tests/run.mjs` → 417 passed,
+Second review: `checkPackage` joined the untrusted `MANIFEST.json` path onto
+`files/` and read the result, so an edited manifest could make the receiver's
+machine read and hash a file outside the package. A manifest path now must
+resolve inside `files/`; `..`, absolute paths, drive letters, a NUL byte, a
+symlink, a non-hex hash, invalid JSON and a missing `files` list all fail the
+check with a named problem instead of a read. A test covers each case, and a
+hand-run probe with `../../outside-probe.txt` exits 1 with "listed with a path
+outside the package".
+
+**Checked:** `npx tsc --noEmit` exit 0; `node tests/run.mjs` → 418 passed,
 0 failed, 5 skipped; `npm run docs:check` → OK, 7 agreements across 8 guides and
 14 capabilities. The CLI was run by hand: a package builds, passes its own
 check, rebuilds into the same folder and still passes, and `--check` with no

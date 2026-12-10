@@ -330,7 +330,9 @@ prove.
   exit 2 and writes no package.
 - `npm run handoff:check <folder>` re-hashes a package. It exits 1 when a file
   changed, is missing or was added after handoff, and 2 when no folder is
-  given.
+  given. The manifest is untrusted input: a path that leaves `files/` (for
+  example `../x`, `C:/...` or an absolute path), a symlink, an unreadable
+  manifest and a malformed hash all fail the check instead of being read.
 
 `npm run handoff -- --base <commit>` packages a commit range instead of the
 working tree.
