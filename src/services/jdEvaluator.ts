@@ -11,7 +11,7 @@
  * Commands:
  *   tracker evaluate "<JD text>"
  *   tracker evaluate --file ./jds/my-job.txt
- *   tracker evaluate --model gemini-2.5-flash "<JD text>"
+ *   tracker evaluate --model gemini-3.8-flash "<JD text>"
  *   tracker evaluate --no-save
  *
  * Environment:
@@ -107,7 +107,9 @@ function loadProfile(): CandidateProfile {
     // Read config/profile.yml
     if (existsSync(PROFILE_FILE)) {
         try {
-            const raw = yaml.load(readFileSync(PROFILE_FILE, 'utf-8')) as Record<string, unknown> || {};
+            const source = readFileSync(PROFILE_FILE, 'utf-8');
+            // js-yaml v5 throws on empty input; an empty profile has no fields.
+            const raw = (source.trim() ? yaml.load(source) : {}) as Record<string, unknown>;
             const candidate = (raw.candidate as Record<string, unknown>) || {};
             const targetRoles = raw.target_roles as string[] || [];
             const comp = raw.compensation as Record<string, unknown> || {};
@@ -531,7 +533,7 @@ export async function evaluateTracker(args: string[] = []): Promise<void> {
   USAGE
     tracker evaluate "<JD text>"
     tracker evaluate --file ./jds/my-job.txt
-    tracker evaluate --model gemini-2.5-flash "<JD text>"
+    tracker evaluate --model gemini-3.8-flash "<JD text>"
     tracker evaluate --no-save
     tracker evaluate --help
 

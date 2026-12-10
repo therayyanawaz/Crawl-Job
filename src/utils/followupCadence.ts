@@ -138,8 +138,9 @@ export function loadProfileCadence(profilePath: string = PROFILE_FILE): Partial<
     if (!profilePath || !existsSync(profilePath)) return {};
     let raw: Record<string, unknown>;
     try {
-        raw = (yaml.load(readFileSync(profilePath, 'utf-8')) as Record<string, unknown>) || {};
-    } catch {
+        const source = readFileSync(profilePath, 'utf-8');
+        // js-yaml v5 throws on empty input; an empty profile has no cadence.
+        raw = (source.trim() ? yaml.load(source) : {}) as Record<string, unknown>;     } catch {
         return {};
     }
     const source = (raw.followup_cadence as Record<string, unknown>) || {};

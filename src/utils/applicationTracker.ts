@@ -137,7 +137,9 @@ export function loadStates(): CanonicalStates {
         console.error(`Error: ${STATES_PATH} not found — cannot validate statuses. Run from the project root.`);
         process.exit(1);
     }
-    const doc = yaml.load(readFileSync(STATES_PATH, 'utf-8')) as { states?: StateDefinition[] } | undefined;
+    const source = readFileSync(STATES_PATH, 'utf-8');
+    // js-yaml v5 throws on empty input; an empty file has no states.
+    const doc = (source.trim() ? yaml.load(source) : undefined) as { states?: StateDefinition[] } | undefined;
     const byKey = new Map<string, string>();
     const labels: string[] = [];
     for (const s of doc?.states || []) {

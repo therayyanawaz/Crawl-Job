@@ -9,7 +9,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import yaml from 'js-yaml';
+import * as yaml from 'js-yaml';
 import type { Job } from '../providers/_types.js';
 import { checkCompensationBounds } from './compensation.js';
 import type { CompensationRange, CurrencyCode } from './compensation.js';
@@ -137,7 +137,9 @@ export function loadCandidatePolicy(profilePath = defaultProfilePath()): Candida
     }
 
     try {
-        const document = yaml.load(readFileSync(profilePath, 'utf-8'));
+        const source = readFileSync(profilePath, 'utf-8');
+        // js-yaml v5 throws on empty input; an empty profile has no policy.
+        const document = source.trim() ? yaml.load(source) : undefined;
         return buildCandidatePolicy(document);
     } catch (error) {
         return {

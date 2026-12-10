@@ -57,7 +57,7 @@ tests.push({
 tests.push({
     name: 'migrations are gated on a real PostgreSQL, and applying twice is a no-op',
     run: async () => {
-        const yaml = (await import('js-yaml')).default;
+        const yaml = await import('js-yaml');
         const doc = yaml.load(readFileSync('.github/workflows/ci.yml', 'utf8'));
         const job = doc.jobs.migration;
         if (!job) throw new Error('there is no migration job');
@@ -78,7 +78,7 @@ tests.push({
 tests.push({
     name: 'live suites are opt-in and never pretend to have run',
     run: async () => {
-        const yaml = (await import('js-yaml')).default;
+        const yaml = await import('js-yaml');
         const doc = yaml.load(readFileSync('.github/workflows/ci.yml', 'utf8'));
         const live = doc.jobs.live;
         if (!live) throw new Error('there is no live job');
@@ -99,7 +99,7 @@ tests.push({
     run: async () => {
         const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
         if (!pkg.scripts['ci:check']) throw new Error('there is no ci:check script');
-        const yaml = (await import('js-yaml')).default;
+        const yaml = await import('js-yaml');
         const doc = yaml.load(readFileSync('.github/workflows/ci.yml', 'utf8'));
         const validate = doc.jobs.validate.steps.map((s) => s.run ?? '').join('\n');
         if (!/npm run ci:check/.test(validate)) throw new Error('the validate job does not check the workflows');
