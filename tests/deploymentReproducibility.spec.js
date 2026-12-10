@@ -31,6 +31,7 @@ tests.push({
         }
         mkdirSync(path.join(dir, 'scripts'));
         cpSync('scripts/verify-deploy.mjs', path.join(dir, 'scripts', 'verify-deploy.mjs'));
+        cpSync('scripts/setup-server.sh', path.join(dir, 'scripts', 'setup-server.sh'));
         mkdirSync(path.join(dir, 'src'));
         writeFileSync(path.join(dir, 'src', 'healthcheck.ts'), '// placeholder');
 
@@ -43,6 +44,63 @@ tests.push({
         const report = JSON.parse(result.stdout);
         if (!report.problems.some((p) => /versions disagree/.test(p))) {
             throw new Error('the failure did not name the version drift: ' + report.problems.join('; '));
+        }
+    },
+});
+
+tests.push({
+    name: 'a bootstrap script that drifts from the unit or the Node pin is caught',
+    run: async () => {
+        const stage = (mutate) => {
+            const dir = mkdtempSync(path.join(os.tmpdir(), 'deploy-bootstrap-drift-'));
+            for (const rel of ['Dockerfile', 'docker-compose.yml', '.dockerignore', '.nvmrc', 'package.json']) {
+                cpSync(rel, path.join(dir, rel));
+            }
+            mkdirSync(path.join(dir, 'deploy'));
+            for (const rel of ['crawl-job.service', 'crawl-job.timer', 'deploy.sh', 'rollback.sh']) {
+                cpSync(path.join('deploy', rel), path.join(dir, 'deploy', rel));
+            }
+            mkdirSync(path.join(dir, 'scripts'));
+            cpSync('scripts/verify-deploy.mjs', path.join(dir, 'scripts', 'verify-deploy.mjs'));
+            const scriptPath = path.join(dir, 'scripts', 'setup-server.sh');
+            writeFileSync(scriptPath, mutate(readFileSync('scripts/setup-server.sh', 'utf8')));
+            mkdirSync(path.join(dir, 'src'));
+            writeFileSync(path.join(dir, 'src', 'healthcheck.ts'), '// placeholder');
+            // The unit guards every start with this probe; the
+            // referenced-files check requires its source to exist too.
+            mkdirSync(path.join(dir, 'src', 'utils'));
+            writeFileSync(path.join(dir, 'src', 'utils', 'preflight.ts'), '// placeholder');
+            writeFileSync(path.join(dir, 'src', 'main.ts'), '// placeholder');
+            return dir;
+        };
+        const verdict = (dir) => {
+            const result = run(['scripts/verify-deploy.mjs', '--json'], { cwd: dir });
+            if (result.status === 0) return { ok: true, problems: [] };
+            return { ok: false, problems: JSON.parse(result.stdout).problems };
+        };
+
+        // The unmodified script passes: the check names a real agreement.
+        const clean = verdict(stage((text) => text));
+        if (!clean.ok) throw new Error('the unmodified setup-server.sh failed the check: ' + clean.problems.join('; '));
+
+        // A heredoc unit of its own, as the script once had, must fail.
+        const ownUnit = verdict(stage((text) => text
+            .replace('cp "${PROJECT_DIR}/deploy/crawl-job.service" "$SERVICE_FILE"', 'cat > "$SERVICE_FILE" << SERVICEEOF\nExecStart=$(which node) --import tsx src/main.ts --verbose\nSERVICEEOF')));
+        if (ownUnit.ok || !ownUnit.problems.some((p) => /does not copy deploy\/crawl-job\.service/.test(p))) {
+            throw new Error('a bootstrap script with its own unit copy passed: ' + ownUnit.problems.join('; '));
+        }
+
+        // A hardcoded fallback (or a major-version install) must fail.
+        const majorOnly = verdict(stage((text) => text
+            .replace('NODE_VERSION="$(tr -d ', 'NODE_MAJOR_VERSION=22\nNODE_VERSION="v${NODE_MAJOR_VERSION}.0.0"\n# $(tr -d ')));
+        if (majorOnly.ok || !majorOnly.problems.some((p) => /does not read the exact Node version from \.nvmrc/.test(p))) {
+            throw new Error('a bootstrap script that ignores .nvmrc passed: ' + majorOnly.problems.join('; '));
+        }
+
+        // A fallback that disagrees with .nvmrc must fail.
+        const badFallback = verdict(stage((text) => text.replace('|| echo "v22.23.1"', '|| echo "v20.19.0"')));
+        if (badFallback.ok || !badFallback.problems.some((p) => /fallback v20\.19\.0 disagrees with \.nvmrc/.test(p))) {
+            throw new Error('a bootstrap script with a stale fallback passed: ' + badFallback.problems.join('; '));
         }
     },
 });

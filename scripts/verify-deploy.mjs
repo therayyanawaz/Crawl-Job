@@ -35,6 +35,7 @@ const compose = read('docker-compose.yml') ?? '';
 const unit = read('deploy/crawl-job.service') ?? '';
 const timer = read('deploy/crawl-job.timer') ?? '';
 const deploySh = read('deploy/deploy.sh') ?? '';
+const setupServerSh = read('scripts/setup-server.sh') ?? '';
 const rollbackSh = read('deploy/rollback.sh') ?? '';
 const dockerignore = read('.dockerignore') ?? '';
 const nvmrc = (read('.nvmrc') ?? '').trim().replace(/^v/, '');
@@ -118,6 +119,41 @@ check('a rollback target is recorded where the rollback looks', () => {
     if (!rollbackSh.includes('last-known-good.json')) throw new Error('rollback.sh does not read the recorded release');
     if (!/--dry-run/.test(rollbackSh)) throw new Error('rollback.sh cannot be previewed');
     if (!/healthcheck\.js/.test(rollbackSh)) throw new Error('rollback.sh declares success without probing health');
+});
+
+check('the bootstrap script reuses the checked-in unit and the pinned Node', () => {
+    // scripts/setup-server.sh is a second deployment path. If it keeps its
+    // own copy of the unit, the two paths install different services: the
+    // copy here once ran the sources with tsx while the checked-in unit
+    // runs the compiled dist/main.js behind preflight and health probes.
+    if (!setupServerSh) throw new Error('scripts/setup-server.sh is missing');
+    if (!setupServerSh.includes('cp "${PROJECT_DIR}/deploy/crawl-job.service" "$SERVICE_FILE"')) {
+        throw new Error('setup-server.sh does not copy deploy/crawl-job.service; it must reuse the checked-in unit instead of keeping its own copy');
+    }
+    // A fallback major version silently installs the wrong runtime when
+    // .nvmrc is missing or unreadable. The exact pin is what the image,
+    // the unit, CI and the other deploy scripts install.
+    if (!/NODE_VERSION="\$\(tr -d '[^']*' < "\$\{PROJECT_DIR\}\/\.nvmrc"/.test(setupServerSh)) {
+        throw new Error('setup-server.sh does not read the exact Node version from .nvmrc');
+    }
+    const fallback = setupServerSh.match(/\|\| echo "(v[0-9.]+)"/);
+    if (!fallback) throw new Error('setup-server.sh reads .nvmrc but names no fallback version');
+    if (fallback[1] !== 'v' + nvmrc) {
+        throw new Error(`setup-server.sh fallback ${fallback[1]} disagrees with .nvmrc v${nvmrc}`);
+    }
+    // The install must use the pinned version, not any release of its major
+    // version: a NodeSource `setup_22.x` URL installs the newest 22.x.
+    if (/setup_\$\{[^}]*\}\.x|setup_[0-9]+\.x/.test(setupServerSh)) {
+        throw new Error('setup-server.sh installs a NodeSource major version; it must install the exact version pinned by .nvmrc');
+    }
+    if (!setupServerSh.includes('nodejs.org/dist/${NODE_VERSION}')) {
+        throw new Error('setup-server.sh does not download the pinned Node version from nodejs.org');
+    }
+    // The generated unit must carry the compiled entry point and both
+    // probes, like deploy/crawl-job.service, not a tsx start from sources.
+    if (setupServerSh.includes('--import tsx')) {
+        throw new Error('setup-server.sh still generates a unit that runs the sources with tsx; it must copy deploy/crawl-job.service (dist/main.js)');
+    }
 });
 
 check('deployment files are valid text', () => {
