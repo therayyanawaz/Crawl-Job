@@ -4,7 +4,7 @@ Append-only record of the repair programme. Newest entries at the bottom.
 `docs/IMPROVEMENT_STATUS.json` is the machine-readable ledger; this file is the
 narrative and the evidence trail.
 
-**Baseline:** `98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c`, `main`, clean tree.
+**Baseline:** `8c3985ccb28899d4bf3d2d6a96e8fc7eb72c8c54`, `main`, clean tree.
 
 ---
 
@@ -150,7 +150,7 @@ production-only install      npm ci --omit=dev + preflight exit 0
 
 ## 2026-06-05 — Merge to main
 
-- Merged `repair/w01-w05-bootstrap-containment` into `main` as `711d51b`
+- Merged `repair/w01-w05-bootstrap-containment` into `main` as `45e5ddc`
   (`--no-ff`), preserving one commit per work package.
 - Final gates on the merge candidate: `npm run build` exit 0,
   `node tests/run.mjs` 150 passed / 0 failed / 0 skipped across 21 suites.
@@ -765,7 +765,7 @@ success). A nested env file such as `src/.env.local` also no longer passes the
 allow-list.
 
 The W46 ledger entry had no commit, which failed `docs:check`; it now records
-`3240d9f`.
+`ddcb821`.
 
 Second review: `checkPackage` joined the untrusted `MANIFEST.json` path onto
 `files/` and read the result, so an edited manifest could make the receiver's

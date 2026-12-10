@@ -1,6 +1,6 @@
 {
-  "audit_commit": "98df23b4daab2cc9c21b12aa7a2483c1f2dc7c0c",
-  "current_commit": "b74283a",
+  "audit_commit": "8c3985ccb28899d4bf3d2d6a96e8fc7eb72c8c54",
+  "current_commit": "fe03fcb",
   "persistence_mode": "postgres-canonical / crawlee-operational / single-process worker (docs/adr/0001)",
   "schema_version": "unversioned (additive ALTERs only; versioned migrations are W09)",
   "task_id": "crawl-job-repair-2026-12",
@@ -228,7 +228,7 @@
         "tests/config.spec.js",
         "tests/portals.spec.js"
       ],
-      "commit": "941f7c1",
+      "commit": "9e21a9c",
       "blockers": [],
       "next_action": "W07: wire the shared observation contract into ingestion and persistence so stored rows are validated by the same schema."
     },
@@ -266,7 +266,7 @@
         "src/utils/jobStore.ts",
         "tests/boundary.spec.js"
       ],
-      "commit": "e0bc33d",
+      "commit": "fb2d5c2",
       "blockers": [],
       "next_action": "None; verified end to end against a database and at the Node floor."
     },
@@ -302,7 +302,7 @@
         "src/utils/dedupStore.ts",
         "tests/storageIdentity.spec.js"
       ],
-      "commit": "e0bc33d",
+      "commit": "fb2d5c2",
       "blockers": [],
       "next_action": "None; verified."
     },
@@ -333,7 +333,7 @@
         "src/db/migrate.ts",
         "tests/migrations.spec.js"
       ],
-      "commit": "e2e5dd8",
+      "commit": "27116f5",
       "blockers": [],
       "next_action": "Use the scratch database for W10 atomic-ingestion tests."
     },
@@ -374,7 +374,7 @@
         "src/main.ts",
         "tests/ingest.spec.js"
       ],
-      "commit": "890cae3",
+      "commit": "e83558a",
       "blockers": [],
       "next_action": "W07 adoption of the shared observation contract in the ingress paths, then W08 identity keys replacing the title+company fingerprint."
     },
@@ -412,7 +412,7 @@
         "src/orchestrator.ts",
         "tests/retry.spec.js"
       ],
-      "commit": "f478767",
+      "commit": "50f5625",
       "blockers": [],
       "next_action": "W12."
     },
@@ -444,7 +444,7 @@
         "src/main.ts",
         "tests/lifecycle.spec.js"
       ],
-      "commit": "3887c84",
+      "commit": "e36ea04",
       "blockers": [],
       "next_action": "W13."
     },
@@ -474,7 +474,7 @@
         "src/providers/_http.ts",
         "tests/transport.spec.js"
       ],
-      "commit": "bff02fd",
+      "commit": "e832886",
       "blockers": [
         "Providers that legitimately need >3 hops or non-JSON payloads must opt in explicitly; none were found to."
       ],
@@ -556,7 +556,7 @@
         "model-select/src/commands/profiles-delete.ts",
         "model-select/src/flow/interactive.ts"
       ],
-      "commit": "9a8670b",
+      "commit": "05d28aa",
       "blockers": [],
       "next_action": "None; verified. Keychain unavailable/save/delete paths are exercised with a mock keytar, not a real OS keychain."
     },
@@ -591,7 +591,7 @@
         "src/orchestrator.ts",
         "tests/resolution.spec.js"
       ],
-      "commit": "72f2f58",
+      "commit": "844c9e4",
       "blockers": [],
       "next_action": "None; verified."
     },
@@ -630,7 +630,7 @@
         "src/providers/smartrecruiters.ts",
         "tests/adapters.spec.js"
       ],
-      "commit": "72f2f58",
+      "commit": "844c9e4",
       "blockers": [
         "Live API shapes are exercised with sanitized fixtures only; no live canary was run."
       ],
@@ -673,7 +673,7 @@
         "src/providers/workingnomads.ts",
         "tests/adapters2.spec.js"
       ],
-      "commit": "72f2f58",
+      "commit": "844c9e4",
       "blockers": [
         "Grid adapters (Glints, Jobstreet, Arbeitsagentur, Workable) still have no description source, so their records stay incomplete and are refused by the ingestion contract until a detail fetch exists."
       ],
@@ -759,7 +759,7 @@
         "tests/extractors.spec.js",
         "docs/OPERATIONS.md"
       ],
-      "commit": "ecbd898",
+      "commit": "6c7602a",
       "blockers": [
         "Live selectors are unverified: no authorized canary was run, and the fixtures prove the decision logic, not the current HTML.",
         "Wellfound has no safe URL pagination, so its hub reports capReached and covers the first render only."
@@ -836,7 +836,7 @@
         "scripts/rank-report.mjs",
         "tests/ranking.spec.js"
       ],
-      "commit": "c7896c2",
+      "commit": "ea31504",
       "blockers": [
         "Feedback is only meaningful once real applied/rejected events exist; the report says so rather than inventing a number."
       ],
@@ -870,7 +870,7 @@
         "src/orchestrator.ts",
         "tests/fallbackPolicy.spec.js"
       ],
-      "commit": "c3d833d",
+      "commit": "27ae87f",
       "blockers": [
         "Whether a small collection is 'complete' still depends on sources reporting failure honestly; a source that silently returns an empty list looks successful by design."
       ],
@@ -906,7 +906,7 @@
         "src/main.ts",
         "tests/admission.spec.js"
       ],
-      "commit": "16ea257",
+      "commit": "560a3d3",
       "blockers": [],
       "next_action": "W25."
     },
@@ -937,7 +937,7 @@
         "src/main.ts",
         "tests/proxyPool.spec.js"
       ],
-      "commit": "da695c8",
+      "commit": "60ff5e0",
       "blockers": [
         "Free-proxy replenishment still depends on the upstream free-proxy lists being reachable; failures there are logged rather than hidden."
       ],
@@ -974,7 +974,7 @@
         "src/services/llmExtractor.ts",
         "tests/llmClient.spec.js"
       ],
-      "commit": "7018731",
+      "commit": "cf44d32",
       "blockers": [
         "The shared policy assumes providers use their documented paths; a provider that requires a different chat path needs a capabilities entry rather than a special case."
       ],
@@ -1008,7 +1008,7 @@
         "src/services/jdEvaluator.ts",
         "tests/grounding.spec.js"
       ],
-      "commit": "5021111",
+      "commit": "ce0c1d9",
       "blockers": [
         "Grounding checks presence, not correctness: a title that exists in the page but is attributed to the wrong company still passes. Currency/salary claims are not verified."
       ],
@@ -1041,7 +1041,7 @@
         "src/services/llmExtractor.ts",
         "tests/llmCache.spec.js"
       ],
-      "commit": "79e15ac",
+      "commit": "a79cb54",
       "blockers": [
         "Cache invalidation depends on humans bumping EXTRACTION_PROMPT_VERSION when prompts change; the prompt text is not hashed automatically."
       ],
@@ -1075,7 +1075,7 @@
         "src/services/llmExtractor.ts",
         "tests/costLedger.spec.js"
       ],
-      "commit": "9611794",
+      "commit": "0ac5260",
       "blockers": [
         "Cost is estimated from a fixed per-provider rate table, not from provider-reported billing; the ceiling is only as accurate as those rates."
       ],
@@ -1108,7 +1108,7 @@
         "src/utils/applicationTracker.ts",
         "tests/applicationStore.spec.js"
       ],
-      "commit": "36c33b6",
+      "commit": "9cedf90",
       "blockers": [
         "Parsing the markdown tracker still performs its own normalization (mojibake, unknown status); the writer now enforces the contract, but the parser is not yet expressed in terms of it."
       ],
@@ -1141,7 +1141,7 @@
         "src/utils/trackerDedup.ts",
         "tests/trackerMergePolicy.spec.js"
       ],
-      "commit": "acdb837",
+      "commit": "05eff7d",
       "blockers": [
         "trackerMerge.ts still owns its own addition-parsing merge path and does not consume planMerges; the shared policy is currently authoritative for dedup only."
       ],
@@ -1178,7 +1178,7 @@
         "tests/batchJob.spec.js",
         "tests/containment.spec.js"
       ],
-      "commit": "9d3064e",
+      "commit": "0510474",
       "blockers": [
         "The fetch stage only strips tags to text; pages that need JavaScript rendering produce a short description and are recorded as failures rather than being rendered."
       ],
@@ -1212,7 +1212,7 @@
         "src/services/jdEvaluator.ts",
         "tests/reportArtifacts.spec.js"
       ],
-      "commit": "dab263f",
+      "commit": "2d80ed1",
       "blockers": [
         "auditArtifacts() is not yet wired into `tracker evaluate` or reconcile as a standing check; it exists as a callable audit but no command runs it automatically."
       ],
@@ -1244,7 +1244,7 @@
         "src/utils/followupCadence.ts",
         "tests/dueDatePolicy.spec.js"
       ],
-      "commit": "50fcc03",
+      "commit": "a0cd34b",
       "blockers": [
         "analyzeCadence() reads status history from the tracker markdown only; the SQLite status_events table is not yet joined in, so 'status-event' evidence only appears for callers that supply events."
       ],
@@ -1279,7 +1279,7 @@
         "src/utils/reverseAtsScanner.ts",
         "tests/scanCommit.spec.js"
       ],
-      "commit": "8165603",
+      "commit": "4618c11",
       "blockers": [
         "Seen-URL cache overflow still trims to the last 50k URLs by insertion order; a very old posting beyond that window relies solely on the pipeline check."
       ],
@@ -1353,7 +1353,7 @@
         "src/maintenance.ts",
         "tests/archiveIntegrity.spec.js"
       ],
-      "commit": "d0e6c5d",
+      "commit": "e3d32eb",
       "blockers": [
         "Sealing uses chmod, which does not prevent deletion or rewriting on Windows without ACLs; immutability on Windows relies on the overwrite refusal, not the file mode.",
         "Legacy archives created before this change have no checksum and are reported as unverified rather than silently trusted."
@@ -1388,7 +1388,7 @@
         "src/utils/cloudUpload.ts",
         "tests/s3Signing.spec.js"
       ],
-      "commit": "c4f2f85",
+      "commit": "6eb9344",
       "blockers": [
         "The upload path is proven by vector tests and a signed-request unit test but never exercised against a live bucket — no cloud credentials are used in this work, and a real PUT cannot be verified offline."
       ],
@@ -1467,7 +1467,7 @@
         "src/utils/alerts.ts",
         "tests/metricsHonesty.spec.js"
       ],
-      "commit": "7df7ccd",
+      "commit": "38d01fe",
       "blockers": [
         "Health thresholds are still global counts over a whole run (rate-limit and proxy failures never decay), so a long run degrades forever once a cumulative threshold is crossed.",
         "The monitor's dedup store size and per-domain rate-limit figures remain process-local and read as 0 when no crawl is running."
@@ -1506,7 +1506,7 @@
         "src/maintenance.ts",
         "tests/statePaths.spec.js"
       ],
-      "commit": "ee8607a",
+      "commit": "5c6e2a3",
       "blockers": [
         "Durable 'snapshots' of tracker state (pipeline.md and the tracker tables) are still only the single .pre-reconcile.bak file; there is no versioned, restorable tracker snapshot yet.",
         "The alert journal grows without rotation; it is append-only text and is not deduplicated across repeated identical alerts."
@@ -1545,7 +1545,7 @@
         "src/utils/pdfGenerator.ts",
         "tests/artifactSecurity.spec.js"
       ],
-      "commit": "0d76717",
+      "commit": "741885d",
       "blockers": [
         "Validation is structural and lexical: it cannot tell whether a well-formed sentence in a CV is true. Claim-to-evidence checking for generated letters is still only the W27 quote audit on evaluations.",
         "The cover-letter and CV templates are still trusted wholesale; there is no signature or template-version pin on them.",
@@ -1628,7 +1628,7 @@
         "src/utils/metrics.ts",
         "tests/performanceBudget.spec.js"
       ],
-      "commit": "962cea8",
+      "commit": "0032bf9",
       "blockers": [
         "The baseline is one machine's wall-clock timings over generated input; it is not live-crawl throughput, and the file says so. A budget for jobs/min against live portals needs real runs.",
         "Only extraction, dedup and persistence are timed. Fetch, parsing and LLM evaluation latency are not yet stages.",
@@ -1675,7 +1675,7 @@
         "docs/OPERATIONS.md",
         "tests/deploymentReproducibility.spec.js"
       ],
-      "commit": "98bc75c",
+      "commit": "fed6ec8",
       "blockers": [
         "Nothing here has been executed against a real host: systemd units, the timer and the rollback have only been syntax-checked and unit-verified, never installed on a machine.",
         "The Docker image was not built in this environment (no Docker daemon), so the new HEALTHCHECK is verified by inspection and by the shared probe running locally, not inside a container.",
@@ -1718,7 +1718,7 @@
         "README.md",
         "tests/documentationTruth.spec.js"
       ],
-      "commit": "3240d9f",
+      "commit": "ddcb821",
       "blockers": [
         "The registry is maintained by hand: the checker proves its references resolve and its statuses carry limitations, not that a status is the right one.",
         "Link and script checks cover the guides listed in check-docs.mjs; ADRs and the work log are not scanned.",
@@ -1760,7 +1760,7 @@
         "docs/OPERATIONS.md",
         "docs/IMPROVEMENT_STATUS.json"
       ],
-      "commit": "1faaba2",
+      "commit": "2994e79",
       "blockers": [
         "No package has been handed to an external reviewer yet: the boundary and its checks are tested, the review itself is not.",
         "The secret scan uses fixed patterns. It can miss a credential that matches none of them, and it refuses the whole package rather than redacting one file.",
@@ -1811,7 +1811,7 @@
         "tests/crashRecovery.spec.js",
         "src/utils/persistenceDeadLetter.ts"
       ],
-      "commit": null,
+      "commit": "0768e963e19053942bf7d3892fbead739bc6b50a",
       "blockers": [
         "No PostgreSQL server is configured, so migrations, backup restore and 5 ingest tests remain unrun.",
         "No authorized live canary, so browser selectors remain unverified against real pages.",
@@ -1822,7 +1822,7 @@
       "next_action": "Owner: configure a disposable PostgreSQL, run npm run db:migrate and npm test, then run the opt-in live suite with an authorized target. Deploy only with authorization."
     }
   ],
-  "merged_to_main_commit": "b74283a",
+  "merged_to_main_commit": "fe03fcb",
   "last_updated": "2026-12-10",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
