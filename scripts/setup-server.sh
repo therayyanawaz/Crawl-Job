@@ -12,7 +12,7 @@
 #
 # What it installs:
 #   1. System packages (build tools, libs needed by Playwright/Chromium)
-#   2. Node.js 22.x LTS via NodeSource
+#   2. Node.js at the exact version pinned by .nvmrc (official tarball)
 #   3. npm project dependencies (npm ci)
 #   4. Playwright browsers + OS-level deps (Chromium, Firefox, WebKit)
 #   5. Creates required storage directories
@@ -52,7 +52,14 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 info "Project directory: ${PROJECT_DIR}"
 info "Running as root, real user: ${REAL_USER} (home: ${REAL_HOME})"
-NODE_MAJOR_VERSION=22
+# Pin the exact Node version from .nvmrc: the same pin the Dockerfile,
+# deploy/crawl-job.service and CI use. package.json engines is the floor
+# (>=22.15.0); .nvmrc is the version this project is developed and
+# deployed with. Fallback matches deploy/deploy.sh and deploy/setup.sh.
+NODE_VERSION="$(tr -d ' \r\n' < "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v22.23.1")"
+NODE_MAJOR_VERSION="${NODE_VERSION#v}"
+NODE_MAJOR_VERSION="${NODE_MAJOR_VERSION%%.*}"
+info "Pinned Node.js version (.nvmrc): ${NODE_VERSION}"
 
 # Detect Ubuntu version
 if [[ -f /etc/os-release ]]; then
@@ -86,6 +93,7 @@ apt-get install -y --no-install-recommends \
     gzip \
     rsync \
     jq \
+    xz-utils \
     lsb-release \
     postgresql \
     postgresql-contrib \
@@ -205,32 +213,50 @@ sudo -u postgres psql -h "${DB_HOST}" -p "${DB_PORT}" -d "${DB_NAME}" -c "GRANT 
 success "PostgreSQL configured."
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STEP 4: Node.js 22.x LTS
+# STEP 4: Node.js at the exact version pinned by .nvmrc
 # ═══════════════════════════════════════════════════════════════════════════════
-step 4 "Installing Node.js ${NODE_MAJOR_VERSION}.x LTS"
+step 4 "Installing Node.js ${NODE_VERSION} (pinned by .nvmrc)"
 
-# Check if Node is already installed and at the right major version
-EXISTING_NODE_VERSION=""
-if command -v node &>/dev/null; then
-    EXISTING_NODE_VERSION=$(node --version 2>/dev/null || echo "")
+NODE_ARCH="$(uname -m)"
+case "$NODE_ARCH" in
+    x86_64) NODE_ARCH=x64 ;;
+    aarch64|arm64) NODE_ARCH=arm64 ;;
+    *) error "Unsupported machine architecture: $NODE_ARCH" ;;
+esac
+VERSIONED_NODE_DIR="/usr/local/lib/node-${NODE_VERSION}-linux-${NODE_ARCH}"
+
+# Reuse Node only on an exact match. Another 22.x would run the code
+# (engines floor is >=22.15.0) but would not be the one version the
+# image, the unit and CI pin.
+EXISTING_NODE_VERSION="$(node --version 2>/dev/null || echo "")"
+if [[ -n "$EXISTING_NODE_VERSION" ]]; then
     info "Existing Node.js version: ${EXISTING_NODE_VERSION}"
 fi
 
-if [[ "$EXISTING_NODE_VERSION" == v${NODE_MAJOR_VERSION}.* ]]; then
-    success "Node.js ${NODE_MAJOR_VERSION}.x already installed (${EXISTING_NODE_VERSION}). Skipping."
+if [[ "$EXISTING_NODE_VERSION" == "${NODE_VERSION}" ]]; then
+    success "Node.js ${NODE_VERSION} already installed. Skipping."
 else
-    info "Installing Node.js ${NODE_MAJOR_VERSION}.x via NodeSource..."
+    info "Installing Node.js ${NODE_VERSION} from nodejs.org..."
+    NODE_TARBALL="node-${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"
+    NODE_TMPDIR="$(mktemp -d)"
+    curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/${NODE_TARBALL}" -o "${NODE_TMPDIR}/${NODE_TARBALL}" \
+        || error "Download of ${NODE_TARBALL} failed"
+    curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt" -o "${NODE_TMPDIR}/SHASUMS256.txt" \
+        || error "Download of SHASUMS256.txt failed"
+    (cd "${NODE_TMPDIR}" && grep " ${NODE_TARBALL}$" SHASUMS256.txt | sha256sum -c -) \
+        || error "Checksum mismatch for ${NODE_TARBALL}; refusing to install it"
+    tar -xJf "${NODE_TMPDIR}/${NODE_TARBALL}" -C /usr/local/lib/ \
+        || error "Extraction of ${NODE_TARBALL} failed"
+    rm -rf "${NODE_TMPDIR}"
+    for node_bin in node npm npx corepack; do
+        ln -sfn "${VERSIONED_NODE_DIR}/bin/${node_bin}" "/usr/local/bin/${node_bin}"
+    done
+    hash -r
+    success "Node.js $(node --version) installed to ${VERSIONED_NODE_DIR}"
+fi
 
-    # Remove old NodeSource list if present
-    rm -f /etc/apt/sources.list.d/nodesource.list 2>/dev/null || true
-    rm -f /etc/apt/keyrings/nodesource.gpg 2>/dev/null || true
-
-    # NodeSource setup script (official method)
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR_VERSION}.x" | bash -
-
-    apt-get install -y nodejs || error "Failed to install Node.js"
-
-    success "Node.js $(node --version) installed."
+if [[ "$(node --version)" != "${NODE_VERSION}" ]]; then
+    error "Node is $(node --version), expected the pinned ${NODE_VERSION}. Refusing to continue with the wrong runtime."
 fi
 
 info "npm version: $(npm --version)"
@@ -344,44 +370,39 @@ step 9 "Setting up systemd service (optional)"
 
 SERVICE_FILE="/etc/systemd/system/crawl-job.service"
 if [[ ! -f "$SERVICE_FILE" ]]; then
-    cat > "$SERVICE_FILE" << SERVICEEOF
-[Unit]
-Description=Crawl-Job — Playwright-based job scraper
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=${REAL_USER}
-Group=${REAL_USER}
-WorkingDirectory=${PROJECT_DIR}
-ExecStart=$(which node) --import tsx src/main.ts --verbose
-Restart=on-failure
-RestartSec=30
-StartLimitBurst=5
-StartLimitIntervalSec=300
-
-# Environment
-Environment=NODE_ENV=production
-EnvironmentFile=-${PROJECT_DIR}/.env
-
-# Resource limits
-MemoryMax=4G
-CPUQuota=200%
-
-# Logging
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=crawl-job
-
-# Security hardening
-NoNewPrivileges=true
-ProtectSystem=strict
-ReadWritePaths=${PROJECT_DIR}/storage ${REAL_HOME}/.cache/ms-playwright
-
-[Install]
-WantedBy=multi-user.target
-SERVICEEOF
+    # Reuse the checked-in unit instead of keeping a second copy here.
+    # deploy/crawl-job.service is the unit the image, the timer,
+    # deploy.sh and `npm run deploy:check` agree on: it runs the
+    # compiled dist/main.js, guards every start with the preflight
+    # probe and probes health after start. A copy kept in this script
+    # had drifted to running the sources with tsx and a system Node
+    # path, so the two deployment paths installed different services.
+    #
+    # Only the facts that differ on this bootstrap path are translated:
+    #   - service user/group: crawl-job -> the user who ran sudo
+    #   - project path:       /opt/crawl-job -> the detected PROJECT_DIR
+    #   - env file:           /etc/crawl-job/env -> this project's .env
+    #                         (created in Step 8; optional, "-")
+    #   - Node bin directory: the crawl-job user's nvm path for the
+    #     pinned version -> the bin directory of the exact Node
+    #     version installed in Step 4, which is what pins the unit
+    #     to the version .nvmrc pins.
+    if [[ "$(node --version)" != "${NODE_VERSION}" ]]; then
+        error "Node $(node --version) does not match the pinned ${NODE_VERSION}; refusing to write a unit for the wrong runtime."
+    fi
+    NODE_BIN_DIR="$(dirname "$(command -v node)")"
+    VERSIONED_NODE_BIN="/usr/local/lib/node-${NODE_VERSION}-linux-${NODE_ARCH}/bin"
+    if [[ -x "${VERSIONED_NODE_BIN}/node" ]]; then
+        NODE_BIN_DIR="${VERSIONED_NODE_BIN}"
+    fi
+    cp "${PROJECT_DIR}/deploy/crawl-job.service" "$SERVICE_FILE"
+    sed -i \
+        -e "s|^User=crawl-job$|User=${REAL_USER}|" \
+        -e "s|^Group=crawl-job$|Group=${REAL_USER}|" \
+        -e "s|/opt/crawl-job|${PROJECT_DIR}|g" \
+        -e "s|EnvironmentFile=/etc/crawl-job/env|EnvironmentFile=-${PROJECT_DIR}/.env|" \
+        -e "s|/home/crawl-job/.nvm/versions/node/${NODE_VERSION}/bin|${NODE_BIN_DIR}|g" \
+        "$SERVICE_FILE"
 
     systemctl daemon-reload
     success "systemd service created at ${SERVICE_FILE}"
@@ -403,6 +424,10 @@ PASS=true
 # Check Node
 if command -v node &>/dev/null; then
     success "Node.js:    $(node --version)"
+    if [[ "$(node --version)" != "${NODE_VERSION}" ]]; then
+        warn "Node.js:    $(node --version) does not match the pinned ${NODE_VERSION}"
+        PASS=false
+    fi
 else
     error "Node.js not found!"
     PASS=false
