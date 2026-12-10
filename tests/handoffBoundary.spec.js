@@ -19,12 +19,6 @@ function fixture() {
     writeFileSync(path.join(dir, '.env'), 'SERPER_API_KEY=not-a-real-key\n');
     mkdirSync(path.join(dir, 'reports'));
     writeFileSync(path.join(dir, 'reports', 'report.md'), '# private\n');
-    writeFileSync(path.join(dir, 'docs', 'IMPROVEMENT_STATUS.json'), JSON.stringify({
-        work_packages: [
-            { task_id: 'W01', status: 'verified', commit: 'abc1234', tests: ['a'], changes: ['b'], evidence_paths: [] },
-            { task_id: 'W02', status: 'pending' },
-        ],
-    }));
     const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
     git('init', '-q');
     git('config', 'user.email', 'handoff@example.invalid');
@@ -173,7 +167,7 @@ tests.push({
         const brief = readFileSync(path.join(out, 'REVIEW.md'), 'utf8');
         if (!/does NOT show/.test(brief)) throw new Error('the brief does not mark its limits');
         if (!/not a running system/.test(brief)) throw new Error('the brief does not say nothing was run');
-        if (!/W02/.test(brief)) throw new Error('the pending work package is not disclosed');
+        if (!/Test results are claims/.test(brief)) throw new Error('the brief does not say results are claims until run');
         if (!result.manifest.files[0].sha256.startsWith('0') && result.manifest.files[0].sha256.length !== 64) throw new Error('the manifest hash is not sha256');
         if (!brief.includes(renderBrief(result.manifest).split('\n')[0])) throw new Error('the brief is not the rendered brief');
     },

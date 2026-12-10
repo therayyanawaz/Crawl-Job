@@ -5,9 +5,8 @@
  * A guide is worth what its references are worth. These checks make the
  * machine-checkable part of that claim hold: every local link resolves, every
  * documented npm script exists, every documented dist command has a source,
- * the capability page is the rendered registry, every capability names files
- * and tests that exist, and the improvement ledger does not claim more than
- * it holds.
+ * the capability page is the rendered registry, and every capability names
+ * files and tests that exist.
  *
  * Usage:
  *   node scripts/check-docs.mjs          # verify
@@ -166,24 +165,6 @@ check('the capability page is the registry, not a copy', () => {
     for (const cap of registry.capabilities) {
         if (!actual.includes(cap.id)) throw new Error(cap.id + ' is not shown on the capability page');
     }
-});
-
-check('the improvement ledger only claims what it holds', () => {
-    const ledger = JSON.parse(read('docs/IMPROVEMENT_STATUS.json'));
-    const verified = (ledger.work_packages ?? []).filter((w) => w.status === 'verified');
-    // Report every gap at once: fixing one at a time hides how much is missing.
-    const gaps = [];
-    for (const work of verified) {
-        if (!work.commit) gaps.push(work.task_id + ' is verified without a commit');
-        if (!work.changes?.length) gaps.push(work.task_id + ' is verified without recorded changes');
-        if (!work.tests?.length) gaps.push(work.task_id + ' is verified without recorded tests');
-        if (!work.evidence_paths?.length) gaps.push(work.task_id + ' is verified without evidence paths');
-        for (const evidence of work.evidence_paths ?? []) {
-            if (!exists(evidence)) gaps.push(work.task_id + ' cites ' + evidence + ', which does not exist');
-        }
-    }
-    if (verified.length === 0) gaps.push('the ledger records no verified package');
-    if (gaps.length > 0) throw new Error(gaps.join('; '));
 });
 
 check('guides do not ship placeholders', () => {

@@ -337,9 +337,3 @@ prove.
 `npm run handoff -- --base <commit>` packages a commit range instead of the
 working tree.
 
-## Release state
-
-[docs/RELEASE_REPORT.md](RELEASE_REPORT.md) is the closing report: gate results,
-provenance, measured limits, remaining risks and the actions that need an
-owner. It keeps code-complete, integration-verified and deployed apart, and no
-part of it is deployed.

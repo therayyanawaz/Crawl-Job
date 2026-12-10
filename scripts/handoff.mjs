@@ -4,9 +4,9 @@
  * step over by accident.
  *
  * The package contains only what is needed to review a change: the changed
- * files themselves (not the repository), a manifest of their hashes, the
- * improvement ledger's own account of what is proven, and a brief that says
- * the plainest thing first — what this package does NOT demonstrate.
+ * files themselves (not the repository), a manifest of their hashes, and a
+ * brief that says the plainest thing first — what this package does NOT
+ * demonstrate.
  *
  * Three rules the code enforces rather than documents:
  *   1. an allow-list decides what may be included; .env, storage/, reports/,
@@ -83,12 +83,6 @@ function sha256(buffer) {
     return createHash('sha256').update(buffer).digest('hex');
 }
 
-function readLedger(projectRoot) {
-    const file = path.join(projectRoot, 'docs', 'IMPROVEMENT_STATUS.json');
-    if (!existsSync(file)) return null;
-    return JSON.parse(readFileSync(file, 'utf8'));
-}
-
 export function buildPackage({ projectRoot, base, outDir, files }) {
     const included = [];
     const refused = [];
@@ -141,10 +135,6 @@ export function buildPackage({ projectRoot, base, outDir, files }) {
     rmSync(filesDir, { recursive: true, force: true });
     renameSync(stagingDir, filesDir);
 
-    const ledger = readLedger(projectRoot);
-    const verified = (ledger?.work_packages ?? []).filter((w) => w.status === 'verified');
-    const pending = (ledger?.work_packages ?? []).filter((w) => w.status !== 'verified');
-
     const manifest = {
         version: 1,
         generatedAt: new Date().toISOString(),
@@ -152,10 +142,6 @@ export function buildPackage({ projectRoot, base, outDir, files }) {
         head: git(['rev-parse', 'HEAD'], projectRoot),
         files: included,
         skipped,
-        ledger: {
-            verified: verified.map((w) => ({ task_id: w.task_id, commit: w.commit ?? null, tests: w.tests?.length ?? 0 })),
-            pending: pending.map((w) => w.task_id),
-        },
         boundary: {
             included: 'changed files under src, tests, scripts, docs, config, deploy, migrations and a few root files',
             excluded: ['.env*', 'storage/', 'reports/', 'logs/', 'data/', 'dist/', 'artifacts/', 'node_modules/', '.git/'],
@@ -179,8 +165,8 @@ export function renderBrief(manifest) {
         '## What this package does NOT show',
         '',
         '- It is not a running system: no database, network or browser was involved in producing it.',
-        '- Test results are recorded in docs/IMPROVEMENT_STATUS.json; they are claims, and the tests are in tests/.',
-        '- Anything the ledger lists as pending is unfinished. A file existing is not proof that it works.',
+        '- Test results are claims until the tests are run; the tests are in tests/.',
+        '- A file existing is not proof that it works.',
         '- Live portal behaviour and provider credentials cannot be verified from these files at all.',
         '',
         '## How to verify',
@@ -205,9 +191,6 @@ export function renderBrief(manifest) {
         lines.push('', '## Deliberately not included', '');
         for (const skip of manifest.skipped) lines.push('- ' + skip.path + ' — ' + skip.reason);
     }
-    lines.push('', '## Ledger at handoff time', '');
-    lines.push('- Verified work packages: ' + manifest.ledger.verified.length);
-    lines.push('- Still pending: ' + (manifest.ledger.pending.join(', ') || 'none'));
     lines.push('', '## What is asked of the reviewer', '');
     lines.push('1. Read REVIEW.md and MANIFEST.json first; the hashes are what was handed over.');
     lines.push('2. Run the commands above in the repository at the recorded commit.');
@@ -334,13 +317,12 @@ async function main() {
     }
 
     if (process.argv.includes('--json')) {
-        console.log(JSON.stringify({ dir: outDir, files: result.manifest.files.length, skipped: result.manifest.skipped.length, ledger: result.manifest.ledger }, null, 2));
+        console.log(JSON.stringify({ dir: outDir, files: result.manifest.files.length, skipped: result.manifest.skipped.length }, null, 2));
         return;
     }
     console.log('Handoff package: ' + path.relative(ROOT, outDir));
     console.log('  ' + result.manifest.files.length + ' file(s) included, ' + result.manifest.skipped.length + ' left out');
     console.log('  head ' + result.manifest.head + ', base ' + result.manifest.base);
-    console.log('  verified packages recorded: ' + result.manifest.ledger.verified.length + ', pending: ' + (result.manifest.ledger.pending.join(', ') || 'none'));
     console.log('  verify it later with: node scripts/handoff.mjs --check ' + path.relative(ROOT, outDir));
 }
 

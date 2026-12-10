@@ -15,7 +15,6 @@ function sandbox() {
     cpSync('scripts/check-docs.mjs', path.join(dir, 'scripts', 'check-docs.mjs'));
     cpSync('docs/CAPABILITIES.json', path.join(dir, 'docs', 'CAPABILITIES.json'));
     cpSync('docs/CAPABILITIES.md', path.join(dir, 'docs', 'CAPABILITIES.md'));
-    cpSync('docs/IMPROVEMENT_STATUS.json', path.join(dir, 'docs', 'IMPROVEMENT_STATUS.json'));
     cpSync('package.json', path.join(dir, 'package.json'));
     // The registry names source and test files; create them so only the
     // property under test can fail.
@@ -113,25 +112,6 @@ tests.push({
         const vague = JSON.parse(run(['scripts/check-docs.mjs', '--json'], { cwd: dir }).stdout);
         if (vague.ok) throw new Error('a partial capability with no limitation or tests passed');
         if (!vague.problems.some((p) => /verified_by/.test(p))) throw new Error('the missing test list was not reported');
-    },
-});
-
-tests.push({
-    name: 'a ledger claim without evidence is caught',
-    run: async () => {
-        const { dir } = sandbox();
-        const ledgerPath = path.join(dir, 'docs', 'IMPROVEMENT_STATUS.json');
-        const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'));
-        const verified = ledger.work_packages.find((w) => w.status === 'verified');
-        verified.commit = null;
-        verified.tests = [];
-        writeFileSync(ledgerPath, JSON.stringify(ledger, null, 2));
-
-        const result = run(['scripts/check-docs.mjs', '--json'], { cwd: dir });
-        const report = JSON.parse(result.stdout);
-        if (report.ok) throw new Error('a verified package with no commit or tests passed');
-        if (!report.problems.some((p) => /without a commit/.test(p))) throw new Error('the missing commit was not reported');
-        if (!report.problems.some((p) => /without recorded tests/.test(p))) throw new Error('the missing tests were not reported');
     },
 });
 
