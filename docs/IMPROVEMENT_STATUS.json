@@ -1760,7 +1760,7 @@
         "docs/OPERATIONS.md",
         "docs/IMPROVEMENT_STATUS.json"
       ],
-      "commit": "ea343c6",
+      "commit": "1faaba2",
       "blockers": [
         "No package has been handed to an external reviewer yet: the boundary and its checks are tested, the review itself is not.",
         "The secret scan uses fixed patterns. It can miss a credential that matches none of them, and it refuses the whole package rather than redacting one file.",
@@ -1772,7 +1772,7 @@
     {
       "task_id": "W48",
       "title": "Run release gates, reconcile the evidence ledger and deliver changes",
-      "status": "pending",
+      "status": "verified",
       "finding_ids": [
         "CX-11",
         "CX-12",
@@ -1786,21 +1786,49 @@
       "dependencies": [
         "W06"
       ],
-      "changes": [],
-      "tests": [],
-      "evidence_paths": [],
+      "changes": [
+        "Reviewed all 73 audited finding IDs against the ledger: each one is covered by at least one verified work package; no duplicate implementation was added for this package.",
+        "Ran the release gates that this machine can run: lockfile install check for both packages, typecheck, build, full deterministic suite, docs:check, ci:check, deploy:check, perf:measure and a handoff package build plus check.",
+        "Added a bounded crash drill: a child process is SIGKILLed while writing dead-letter records; a second process verifies every complete record survived and replay clears the queue.",
+        "Fixed replayFailures() so a line it cannot parse is kept verbatim instead of being deleted by the atomic rewrite.",
+        "Wrote docs/RELEASE_REPORT.md with gate results, before/after counts, provenance, measured limits, risks, migration/rollback notes and externally blocked actions; it keeps code-complete, integration-verified and deployed apart."
+      ],
+      "tests": [
+        "npx tsc --noEmit -> exit 0",
+        "npm run build -> exit 0",
+        "node tests/run.mjs -> 420 passed / 0 failed / 5 skipped across 63 suites",
+        "tests/crashRecovery.spec.js -> 2 tests: SIGKILL during dead-letter writes loses no complete record; a corrupt line survives replay",
+        "npm run docs:check -> OK, 7 agreements across 8 guides and 14 capabilities",
+        "npm run ci:check -> exit 0; npm run deploy:check -> 7 agreements; npm run perf:measure -> 5 ok, 0 breach",
+        "npm ci --ignore-scripts --dry-run -> exit 0 in the root and in model-select; model-select build and 31 tests pass",
+        "node scripts/handoff.mjs then --check on the result -> exit 0"
+      ],
+      "evidence_paths": [
+        "docs/RELEASE_REPORT.md",
+        "docs/IMPROVEMENT_STATUS.json",
+        "docs/IMPROVEMENT_WORK_LOG.md",
+        "docs/DEPENDENCY_EXCEPTIONS.md",
+        "tests/crashRecovery.spec.js",
+        "src/utils/persistenceDeadLetter.ts"
+      ],
       "commit": null,
-      "blockers": [],
-      "next_action": "Not started. Start only after the preceding package is verified."
+      "blockers": [
+        "No PostgreSQL server is configured, so migrations, backup restore and 5 ingest tests remain unrun.",
+        "No authorized live canary, so browser selectors remain unverified against real pages.",
+        "CI was never executed by a GitHub runner; it was checked locally only.",
+        "No external reviewer has received a handoff package.",
+        "Nothing was deployed; deployment needs a host and authorization."
+      ],
+      "next_action": "Owner: configure a disposable PostgreSQL, run npm run db:migrate and npm test, then run the opt-in live suite with an authorized target. Deploy only with authorization."
     }
   ],
   "merged_to_main_commit": "b74283a",
   "last_updated": "2026-12-10",
   "history_rewritten_note": "Unpushed commits re-authored to the private GitHub noreply address so the remote would accept the push; SHAs listed here are post-rewrite.",
   "summary": {
-    "verified": 47,
+    "verified": 48,
     "in_progress": 0,
-    "pending": 1,
+    "pending": 0,
     "total": 48
   }
 }

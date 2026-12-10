@@ -784,3 +784,39 @@ folder exits 2.
 
 **Not checked:** no reviewer has received a package. The secret scan uses fixed
 patterns, so a credential that matches none of them would pass.
+
+## W48 — Release gates, ledger reconciliation and delivery
+
+**Status:** verified (code, tests, docs, local gates). **Not deployed**, and not
+integration-verified against a database, a live board or a real host.
+
+Every audited finding ID was compared with the ledger: all 73 IDs are covered by
+at least one verified work package, so no new implementation was added here. The
+package's work is the gate run, the crash drill it exposed and the report.
+
+The drill found one defect. `replayFailures()` read the queue, replayed only the
+lines it could parse, and rewrote the file with the entries that failed. A line
+that could not be parsed was warned about and then deleted by that rewrite, which
+contradicts the read path's promise to leave it in place. Replay now reads the
+file itself and writes every unparsable line back unchanged.
+
+`tests/crashRecovery.spec.js` runs two drills on disposable data. The first
+SIGKILLs a child process after 201 of 500 dead-letter writes: every complete
+record survives, the last line ends in a newline, and a second process replays
+all of them and clears the file. The second appends a truncated line and proves
+it survives a successful replay, is never replayed as a record, and stays in the
+queue.
+
+**Checked:** `npx tsc --noEmit` exit 0; `npm run build` exit 0;
+`node tests/run.mjs` → 420 passed, 0 failed, 5 skipped across 63 suites;
+`npm run docs:check` → OK, 7 agreements across 8 guides and 14 capabilities;
+`npm run ci:check` exit 0; `npm run deploy:check` → 7 agreements;
+`npm run perf:measure` → 5 ok, 0 warn, 0 breach; `npm ci --dry-run` exit 0 in
+both trees; `model-select` build and 31 tests pass; a handoff package builds and
+verifies.
+
+**Not checked:** migrations, backup restore and 5 ingest tests need PostgreSQL.
+No live canary ran, so browser selectors are unverified. CI never ran on a
+GitHub runner. No reviewer received a package. Nothing was deployed. A current
+`npm audit` did not complete, so the advisory counts are those recorded on
+2026-12-08.
