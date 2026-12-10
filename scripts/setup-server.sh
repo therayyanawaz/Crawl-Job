@@ -12,7 +12,7 @@
 #
 # What it installs:
 #   1. System packages (build tools, libs needed by Playwright/Chromium)
-#   2. Node.js 20.x LTS via NodeSource
+#   2. Node.js 22.x LTS via NodeSource
 #   3. npm project dependencies (npm ci)
 #   4. Playwright browsers + OS-level deps (Chromium, Firefox, WebKit)
 #   5. Creates required storage directories
@@ -52,7 +52,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
 info "Project directory: ${PROJECT_DIR}"
 info "Running as root, real user: ${REAL_USER} (home: ${REAL_HOME})"
-NODE_MAJOR_VERSION=20
+NODE_MAJOR_VERSION=22
 
 # Detect Ubuntu version
 if [[ -f /etc/os-release ]]; then
@@ -205,7 +205,7 @@ sudo -u postgres psql -h "${DB_HOST}" -p "${DB_PORT}" -d "${DB_NAME}" -c "GRANT 
 success "PostgreSQL configured."
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STEP 4: Node.js 20.x LTS
+# STEP 4: Node.js 22.x LTS
 # ═══════════════════════════════════════════════════════════════════════════════
 step 4 "Installing Node.js ${NODE_MAJOR_VERSION}.x LTS"
 

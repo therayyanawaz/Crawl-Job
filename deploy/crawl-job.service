@@ -1,6 +1,6 @@
 [Unit]
 # ─── Human-readable name and description ──────────────────────────────────────
-Description=Crawl-Job — Crawlee v3 automated job board scraper
+Description=Crawl-Job — Crawlee 4 automated job board scraper
 Documentation=file:///opt/crawl-job/README.md
 
 # ─── Ordering dependencies ────────────────────────────────────────────────────
