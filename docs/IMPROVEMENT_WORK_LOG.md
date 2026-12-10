@@ -815,7 +815,15 @@ queue.
 both trees; `model-select` build and 31 tests pass; a handoff package builds and
 verifies.
 
-**Not checked:** migrations, backup restore and 5 ingest tests need PostgreSQL.
+**Database drill (after the first report):** a disposable `postgres:16-alpine`
+container on `127.0.0.1:55432` applied all 4 migrations, reported the schema up
+to date on a second `--check`, and turned the 5 skipped ingest tests green:
+constraint under 20 concurrent duplicates, a failed write not called a
+duplicate, the single-writer guard, a second process refused, and an insert that
+survives a failure between commit and acknowledgment. `npm test` then reported
+425 passed, 0 failed, 0 skipped. The container was removed afterwards.
+
+**Not checked:** no backup/restore drill and no legacy-database drill.
 No live canary ran, so browser selectors are unverified. CI never ran on a
 GitHub runner. No reviewer received a package. Nothing was deployed. A current
 `npm audit` did not complete, so the advisory counts are those recorded on

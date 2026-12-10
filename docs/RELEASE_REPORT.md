@@ -22,12 +22,12 @@ server, cloud bucket, mail or messaging channel was contacted.
 | Gate | Result | Evidence |
 | --- | --- | --- |
 | A. Install and bootstrap | Partial | `npm ci --ignore-scripts --dry-run` exit 0 in the root and in `model-select/`; root `tsc` build exit 0; `model-select` `tsup` build exit 0; `npm run ci:check` exit 0. A real `npm ci` was not run in place, so a clean-checkout install is not proven. |
-| B. Durable truth and identity | Partial | `tests/crashRecovery.spec.js` SIGKILLs a child process during dead-letter writes: all 201+ complete records survive, replay recovers all and clears the file. Durable PostgreSQL acceptance is **not** proven: no server. |
+| B. Durable truth and identity | Yes (disposable server) | `tests/crashRecovery.spec.js` SIGKILLs a child process during dead-letter writes: all 201+ complete records survive, replay recovers all and clears the file. Against a disposable PostgreSQL 16 container on `127.0.0.1:55432`, `npm run db:migrate` applied all 4 migrations and `node tests/run.mjs` ran 425 tests with 0 failed and 0 skipped. See the drill section below. |
 | C. Bounds, concurrency and lifecycle | Yes (local) | 420 tests pass, including bounded persistence concurrency, domain limits, transport caps and lifecycle timeouts. Shutdown steps run once, in order, and exit within the deadline. |
 | D. Source and relevance quality | Partial | 16 adapters are covered by `tests/adapters.spec.js` and `tests/adapters2.spec.js` on fixtures; page outcomes distinguish empty, partial, blocked, drift and navigation. **Live selectors are unverified**; no canary ran. |
 | E. Security, secrets and cost | Partial | Secret scan refuses the handoff package; SSRF, redirect and private-address rules tested; cost admission fails closed on a corrupt ledger; `docs/DEPENDENCY_EXCEPTIONS.md` records the remaining advisories with owners and 2027-03-31 expiry. A fresh `npm audit` could not be completed (registry access), so current advisory counts are unknown. |
 | F. Workflow and human-facing evidence | Yes (tests) | Dry runs write no state; prepared documents never become submitted; due dates use event chronology; report artefacts are validated. No real application or message was sent. |
-| G. Maintenance, restore and operations | Partial | Invalid retention fails closed; preview and execution share one plan; archives verify content identity before delete; health degrades on failed delivery. **Backup restore and fresh/legacy migration drills did not run** (no PostgreSQL). |
+| G. Maintenance, restore and operations | Partial | Invalid retention fails closed; preview and execution share one plan; archives verify content identity before delete; health degrades on failed delivery. Migrations ran on a fresh disposable database and a re-run reported "Schema is up to date". **No backup/restore drill and no legacy-database drill ran.** |
 | H. Quality, evidence and completion | Yes | Deterministic suite rejects empty, malformed and hanging suites; `npm run docs:check` exit 0; benchmarks measure real stages; this report and the ledger carry the evidence. CI ran locally only, never on a GitHub runner. |
 
 ## What changed in this package
@@ -49,9 +49,9 @@ server, cloud bucket, mail or messaging channel was contacted.
 | Measure | Baseline (`docs/baseline-98df23b4.md`) | Now |
 | --- | --- | --- |
 | Deterministic suites | 15 files | 63 files |
-| Tests passed | 93 | 420 |
+| Tests passed | 93 | 425 with a database, 420 without |
 | Failed | 0 | 0 |
-| Skipped | 0 | 5 (need PostgreSQL) |
+| Skipped | 0 | 0 with a database, 5 without |
 | Typecheck / build | passed | passed (`npx tsc --noEmit` exit 0) |
 | Documentation check | none | 7 agreements, 8 guides, 14 capabilities |
 | Work packages verified | 0 | 48 |
@@ -87,12 +87,36 @@ Success rate was 90%. These are wall-clock timings for local code. They say
 nothing about crawl throughput against live portals, and `docs/PERFORMANCE.md`
 labels them that way.
 
+## Database drill
+
+Run on 2026-12-10 against a disposable `postgres:16-alpine` container. The
+container listened only on `127.0.0.1:55432`, used a throwaway password and was
+removed after the run. The data was disposable and is gone.
+
+| Step | Result |
+| --- | --- |
+| `npm run db:migrate` | exit 0; applied `0001_jobs_baseline`, `0002_indexes`, `0003_observation_contract`, `0004_liveness_schedule` |
+| `npm run db:migrate -- --check` | exit 0; "Schema is up to date." |
+| `npm test` with the scratch `PG*` variables | exit 0; 425 passed, 0 failed, 0 skipped across 63 suites |
+
+The 5 tests that used to skip and now pass are the database-backed ones in
+`tests/ingest.spec.js`:
+
+1. twenty concurrent identical submissions yield one canonical row
+2. a failed write is not reported as a duplicate
+3. single-writer guard refuses a live second writer and reopens after release
+4. a separate process is refused while the writer lock is held
+5. insert survives a failure between commit and acknowledgment
+
+The other 2 tests in that suite never needed a database and already passed.
+
 ## Remaining risks
 
-1. **No PostgreSQL anywhere in this work.** 5 ingest and database tests skip.
-   Migrations, backup restore, crash-after-commit and duplicate handling against
-   a real database are unproven. Owner: repository owner. Next step: run
-   `npm run db:migrate` against a disposable database, then `npm test`.
+1. **No backup/restore drill and no legacy-database migration drill.** A fresh
+   database migrates correctly and a re-run is a no-op, but a restore from a
+   dump and a migration of an older populated database were not exercised.
+   Owner: repository owner. Next step: take `pg_dump` of the scratch database,
+   restore it into an empty one, and migrate a copy of an older schema.
 2. **No live canary.** Selector and JSON-LD paths for every browser board are
    tested on fixtures only. A board redesign will show as `drift`, not as a
    silent zero, but the current selectors are not confirmed. Owner: repository
@@ -124,7 +148,7 @@ labels them that way.
 
 | Action | Why it did not happen | Who and what next |
 | --- | --- | --- |
-| Database migration and restore drill | No PostgreSQL server is configured | Owner: point `PGHOST`/`PGPORT` at a disposable database, run `npm run db:migrate`, `npm test`, then a restore drill |
+| Backup/restore and legacy-database drill | Fresh migration and 425 tests ran on a disposable server; a dump/restore and a legacy schema were not tried | Owner: `pg_dump` the scratch database, restore it empty, and migrate a copy of an older schema |
 | Live board canary | Needs an authorized target and network | Owner: run `npm run test:live` with approved credentials |
 | Deployment | Needs a host and authorization | Owner: run `deploy/deploy.sh` on the target and check `npm run preflight` |
 | External review | Needs a reviewer and a channel | Reviewer: accept the package from `npm run handoff` and report findings |

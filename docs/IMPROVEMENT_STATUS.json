@@ -1796,7 +1796,9 @@
       "tests": [
         "npx tsc --noEmit -> exit 0",
         "npm run build -> exit 0",
-        "node tests/run.mjs -> 420 passed / 0 failed / 5 skipped across 63 suites",
+        "node tests/run.mjs -> 420 passed / 0 failed / 5 skipped across 63 suites without a database",
+        "npm run db:migrate against a disposable PostgreSQL 16 on 127.0.0.1:55432 -> exit 0, 4 migrations applied; re-run --check -> schema up to date",
+        "npm test with the scratch PG* variables -> 425 passed / 0 failed / 0 skipped across 63 suites; the 5 database ingest tests now pass",
         "tests/crashRecovery.spec.js -> 2 tests: SIGKILL during dead-letter writes loses no complete record; a corrupt line survives replay",
         "npm run docs:check -> OK, 7 agreements across 8 guides and 14 capabilities",
         "npm run ci:check -> exit 0; npm run deploy:check -> 7 agreements; npm run perf:measure -> 5 ok, 0 breach",
@@ -1813,7 +1815,7 @@
       ],
       "commit": "0768e963e19053942bf7d3892fbead739bc6b50a",
       "blockers": [
-        "No PostgreSQL server is configured, so migrations, backup restore and 5 ingest tests remain unrun.",
+        "No backup/restore drill and no legacy-database migration drill; the fresh migration ran on a disposable server that was removed afterwards.",
         "No authorized live canary, so browser selectors remain unverified against real pages.",
         "CI was never executed by a GitHub runner; it was checked locally only.",
         "No external reviewer has received a handoff package.",
