@@ -4,7 +4,7 @@ This guide is the required setup path for a clean machine.
 
 ## 1. Node version
 
-This project is pinned to Node `v20.19.0` via [`.nvmrc`](../.nvmrc).
+This project is pinned to Node `v22.23.1` via [`.nvmrc`](../.nvmrc). The minimum supported version is 22.15.0; see `docs/RUNTIME.md`.
 
 ```bash
 nvm install

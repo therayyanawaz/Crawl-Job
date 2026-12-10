@@ -9,7 +9,7 @@ non-breaking updates (`npm audit fix`, `vitest` 2.1.9 → 5.1.2, `vite` 8).
 | model-select | 12 (3 critical, 6 high, 3 moderate) | 1 (0 critical, 0 high, 1 low) |
 
 Both locked installs were reinstalled with `npm ci` and re-tested afterwards
-(root: 115 deterministic tests pass; model-select: 13 tests pass, `tsup` build
+(root and model-select tests pass; `tsup` build
 succeeds).
 
 Re-audited 2026-12-10 after the major updates (Crawlee 4, js-yaml 5,

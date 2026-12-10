@@ -13,7 +13,7 @@ input, with no network and no database, and times real stages:
 | `identity` | `buildIdentity()` for each job (canonical URL, title and company normalisation, key derivation) |
 | `dedupMark` | `markJobAsSeen()` plus a flush of the dedup store |
 | `dedupLookup` | `checkDuplicate()` against a store of 300 identities |
-| `reportValidation` | `validateReportMarkdown()` over a 200-line report (W42 gate) |
+| `reportValidation` | `validateReportMarkdown()` over a 200-line report |
 
 The same run records the counters a crawl records (requests, successes,
 failures, jobs extracted and deduplicated) and reports the success rate and
@@ -62,6 +62,6 @@ npm run perf:measure   # measure and compare without changing the baseline
 ## In a crawl
 
 Real stages time themselves through `recordStageDuration()` (`extract` in the
-Ollama extraction path, `dedup` and `persist` in the orchestrator). The metrics
+LLM extraction path, `dedup` and `persist` in the orchestrator). The metrics
 snapshot carries `stageTimings` with count, p50, p95 and max per stage, so
 `maintenance monitor` shows what the last crawl actually cost.

@@ -1,8 +1,8 @@
 # ADR 0001 — Persistence mode and worker scope
 
-- Status: accepted (W01)
+- Status: accepted
 - Date: 2026-12-08
-- Deciders: repository owner, repair programme
+- Deciders: repository owner
 
 ## Context
 
@@ -41,7 +41,8 @@ leaving the Crawlee dataset intact).
    does not pretend to coordinate.
 6. **Schema changes are forward-only and additive.** `src/db/migrate.ts` adds
    columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`; it does not drop or
-   rewrite data. A versioned migration system is W09 work.
+   rewrite data. Schema changes use the versioned migration runner in
+   `src/db/migrations.ts` (`schema_migrations` table with checksums).
 
 ## Consequences
 

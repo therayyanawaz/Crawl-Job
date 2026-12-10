@@ -90,7 +90,7 @@ Use `.env.example` as a ready-to-copy template.
 | Variable | Type | Default | Notes |
 |---|---|---|---|
 | `OLLAMA_BASE_URL` | string | `http://localhost:11434` | Base URL of local/remote Ollama. |
-| `OLLAMA_MODEL` | string | `qwen2.5:32b-instruct-q8_0` | Model used for extraction. |
+| `OLLAMA_MODEL` | string | `qwen3.5` | Model used for extraction when no `MODEL_ID` is set. |
 | `OLLAMA_TIMEOUT_MS` | number | `120000` | Request timeout for LLM calls. |
 | `OLLAMA_TEMPERATURE` | number | `0` | Model temperature. |
 | `OLLAMA_MAX_TOKENS` | number | `4096` | Max generated tokens. |
@@ -161,7 +161,7 @@ ENABLE_DOMAIN_RATE_LIMITING=true
 
 If you are not using PostgreSQL immediately, the crawler can still run with local dataset storage, but DB-backed querying and persistence benefits are lost.
 
-## Paid search admission (W19/W29)
+## Paid search admission
 
 Serper and JSearch are paid sources. A request is reserved in
 `storage/paid-admission.json` before it is sent, and it stays charged for the
@@ -179,7 +179,7 @@ An invalid budget value, a corrupt ledger or a spent cap denies the request and
 the source reports why. Spend is kept per date and per source, so one provider
 can never overwrite another provider's total.
 
-## Candidate policy (W21)
+## Candidate policy
 
 `config/profile.yml` is the only source of the candidate's salary target, role
 priorities and availability dates. `config/profile.example.yml` is never used as

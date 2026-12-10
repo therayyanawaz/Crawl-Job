@@ -277,7 +277,7 @@ Before changing extraction logic or rate policies:
 3. run `npm run archive:preview` and `npm run cleanup:preview` if changing maintenance code
 4. validate with `npm run start:verbose` in a short controlled run
 
-## Browser page outcomes (W20)
+## Browser page outcomes
 
 Every browser extractor returns a page outcome, and the router records it:
 
@@ -315,7 +315,7 @@ Until a canary has run, the selector-based extraction of every board is
 **unverified against the live site**. The fixture suite proves the decision
 logic, not the current HTML.
 
-## Handing work to a reviewer (W47)
+## Handing work to a reviewer
 
 `npm run handoff` writes a review package to `storage/handoff/<timestamp>/`.
 The package holds only the files that changed, a `MANIFEST.json` with their

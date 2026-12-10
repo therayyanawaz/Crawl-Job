@@ -35,7 +35,7 @@ limit; `manual` needs a human step; `not_implemented` does not exist.
 ### LLM-assisted extraction of job records from page HTML (`crawl.llm_extraction`)
 
 - Status: **partial**
-- Requires a local Ollama instance; without it the crawl falls back to selector extraction.
+- Requires the configured LLM provider to be reachable at crawl time; without it the crawl falls back to selector extraction.
 - Extractor output is validated structurally, not against the page.
 
 ### Duplicate suppression by canonical URL, source id and content (`identity.dedup`)

@@ -77,16 +77,23 @@ Headless sites:
 - optional Indeed
 - optional LinkedIn
 
-### Ollama Path
+### LLM Path
 
-For selected detail handlers, route logic calls `ollamaExtractAndSave()` first:
+For selected detail handlers, route logic calls `ollamaExtractAndSave()` first.
+The name is from the original Ollama-only path; the helper now uses the
+configured LLM provider (see `src/services/llmExtractor.ts`):
 
 - HTML -> markdown preprocessing
-- call Ollama `/api/chat` in JSON mode
+- call the configured provider with a strict JSON schema
 - fresher filtering
 - normalization + save
 
 On any failure, route falls back to selector extraction.
+
+The provider comes from `MODEL_ID` in `.env.modelselect` (set with
+`npm run setup`), or from the legacy `OLLAMA_*` variables when no
+`.env.modelselect` exists. See `docs/CONFIGURATION.md` and the README table
+for the supported providers and model names.
 
 ## 4. Persistence Model
 
