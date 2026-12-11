@@ -401,6 +401,37 @@ export function saveSelectedConfig(
   configStore.set(`profiles.${profileName}.selected`, { providerId, modelId });
 }
 
+export interface AzureFoundrySettings {
+  baseUrl: string;
+}
+
+/** Saves the non-secret Azure Foundry endpoint for a profile. */
+export function saveAzureFoundrySettings(
+  settings: AzureFoundrySettings,
+  profile = DEFAULT_PROFILE
+): void {
+  const profileName = normalizeProfileName(profile);
+  ensureProfile(profileName);
+  configStore.set(`profiles.${profileName}.providers.azure-foundry.baseUrl`, settings.baseUrl.trim());
+}
+
+/** Reads the Azure Foundry endpoint for a profile. */
+export function getAzureFoundrySettings(
+  profile = DEFAULT_PROFILE
+): AzureFoundrySettings | null {
+  try {
+    const profileName = normalizeProfileName(profile);
+    const currentProfile = ensureProfile(profileName);
+    const baseUrl = currentProfile.providers["azure-foundry"]?.baseUrl?.trim();
+    if (!baseUrl) {
+      return null;
+    }
+    return { baseUrl };
+  } catch {
+    return null;
+  }
+}
+
 export function getSelectedConfig(profile = DEFAULT_PROFILE): SelectedConfig {
   const profileName = normalizeProfileName(profile);
   const currentProfile = ensureProfile(profileName);

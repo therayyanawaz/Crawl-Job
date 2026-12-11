@@ -3,7 +3,7 @@ import chalk from "chalk";
 import inquirer from "inquirer";
 import ora from "ora";
 import { getProviderById } from "../data/providers.js";
-import { exportEnvSnippet, getCustomServerSettings, getProviderApiKey, getSelectedConfig } from "../utils/config.js";
+import { exportEnvSnippet, getAzureFoundrySettings, getCustomServerSettings, getProviderApiKey, getSelectedConfig } from "../utils/config.js";
 import { normalizeCustomStyle } from "../utils/custom.js";
 
 function isEnvFileIgnored(gitignoreContent: string): boolean {
@@ -57,6 +57,19 @@ export async function runExportCommand(profile: string): Promise<void> {
         return;
       }
       extraEntries.push(["CUSTOM_BASE_URL", settings.baseUrl], ["CUSTOM_API_STYLE", style]);
+    }
+
+    if (provider.id === "azure-foundry") {
+      const azure = getAzureFoundrySettings(profile);
+      if (!azure) {
+        console.log(
+          chalk.red(
+            "No Azure Foundry endpoint saved for this profile. Run the interactive setup for Azure Foundry first."
+          )
+        );
+        return;
+      }
+      extraEntries.push(["AZURE_FOUNDRY_BASE_URL", azure.baseUrl]);
     }
 
     const spinner = ora("Exporting configuration to .env.modelselect...").start();

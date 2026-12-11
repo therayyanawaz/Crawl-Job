@@ -83,6 +83,11 @@ export function llmSubscriptionFile(): string {
     return envPath(process.env.CRAWL_JOB_SUBSCRIPTION_PATH, storagePath('llm-subscription.json'));
 }
 
+/** Device-code OAuth tokens (xAI/MiniMax; mode 0600, never inside .env files). */
+export function llmDeviceOauthFile(): string {
+    return envPath(process.env.CRAWL_JOB_DEVICE_OAUTH_PATH, storagePath('llm-device-oauth.json'));
+}
+
 export function archivesRoot(): string {
     return storagePath('archives');
 }
@@ -108,6 +113,7 @@ export function describeStateRoots(): Array<{ name: string; path: string }> {
         { name: 'dedup store', path: dedupStoreFile() },
         { name: 'llm cache', path: llmCacheDir() },
         { name: 'llm subscription', path: llmSubscriptionFile() },
+        { name: 'llm device oauth', path: llmDeviceOauthFile() },
         { name: 'metrics snapshot', path: metricsSnapshotFile() },
         { name: 'health report', path: healthReportFile() },
         { name: 'dead letter', path: deadLetterFile() },

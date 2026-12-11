@@ -2,9 +2,11 @@ import chalk from "chalk";
 import clipboardy from "clipboardy";
 import inquirer from "inquirer";
 import ora from "ora";
-import { PROVIDERS, PROVIDER_SECTIONS, type ProviderDefinition } from "../data/providers.js";
+import { PROVIDERS, pickerRows, type ProviderDefinition } from "../data/providers.js";
 import {
   deleteProviderApiKey,
+  getAzureFoundrySettings,
+  saveAzureFoundrySettings,
   exportEnvSnippet,
   getCustomServerSettings,
   getProviderApiKey,
@@ -21,7 +23,16 @@ import {
   type CustomServerConfig
 } from "../utils/custom.js";
 import { validateApiKey, validateCustomServerKey } from "../utils/validate.js";
+import { fetchProviderModels, mergeWithLive } from "../data/hermesCatalog.js";
+import { getProviderRoute } from "../data/providerRoutes.js";
 import { loginWithDeviceCode, readSubscriptionTokens } from "../utils/subscription.js";
+import {
+  loginXaiDevice,
+  loginMinimaxDevice,
+  readDeviceTokens,
+  type OauthProvider,
+} from "../utils/oauth.js";
+import { readQwenCliTokens, QWEN_OAUTH_DISCONTINUED } from "../utils/qwen.js";
 import { printBanner, printConfirmationBox } from "../utils/display.js";
 
 interface SearchChoice {
@@ -47,43 +58,11 @@ function findProvider(providerId: string): ProviderDefinition {
 
 function buildProviderChoices(term: string | undefined): SearchChoice[] {
   const normalizedTerm = term?.trim().toLowerCase();
-  const choices: SearchChoice[] = [];
-
-  PROVIDER_SECTIONS.forEach((section) => {
-    const providersInSection = section.providerIds
-      .map((providerId) => PROVIDERS.find((provider) => provider.id === providerId))
-      .filter((provider): provider is ProviderDefinition => provider !== undefined)
-      .filter((provider) => {
-        if (!normalizedTerm) {
-          return true;
-        }
-
-        return (
-          provider.label.toLowerCase().includes(normalizedTerm) ||
-          provider.id.toLowerCase().includes(normalizedTerm)
-        );
-      });
-
-    if (providersInSection.length > 0) {
-      choices.push({
-        name: section.title,
-        value: `section:${section.title}`,
-        disabled: true
-      });
-
-      providersInSection.forEach((provider) => {
-        choices.push({ name: provider.label, value: provider.id });
-      });
-    }
-  });
-
-  if (choices.length === 0) {
-    PROVIDERS.forEach((provider) => {
-      choices.push({ name: provider.label, value: provider.id });
-    });
-  }
-
-  return choices;
+  const rows = pickerRows();
+  const visible = normalizedTerm
+    ? rows.filter((r) => r.kind === "group" ? r.members.some((id) => PROVIDERS.find((p) => p.id === id)?.label.toLowerCase().includes(normalizedTerm)) : (r.label.toLowerCase().includes(normalizedTerm) || PROVIDERS.find((p) => p.id === r.value)?.id.toLowerCase().includes(normalizedTerm)))
+    : rows;
+  return visible.map((r) => ({ name: r.name, value: r.value }));
 }
 
 function buildModelChoices(provider: ProviderDefinition, term: string | undefined): SearchChoice[] {
@@ -103,6 +82,29 @@ function buildModelChoices(provider: ProviderDefinition, term: string | undefine
     name: model.label,
     value: model.id
   }));
+}
+
+/**
+ * Live-first picker (Hermes `provider_model_ids`): ask the provider's own
+ * `/models` address with the resolved key, then merge with the static
+ * catalog (live-first slugs keep the live order). Falls back to the
+ * static list when the live list is unavailable.
+ */
+async function withLiveModels(provider: ProviderDefinition, apiKey: string | null): Promise<ProviderDefinition> {
+  const route = getProviderRoute(provider.hermesSlug);
+  if (!route.baseUrl || !provider.live) return provider;
+  const live = await fetchProviderModels(provider.hermesSlug, { apiKey, baseUrl: route.baseUrl });
+  if (!live.ok) return provider;
+  const merged = mergeWithLive(provider.hermesSlug, provider.models.map((m) => m.id), live.models);
+  if (merged.length === 0) return provider;
+  const byId = new Map(provider.models.map((m) => [m.id, m]));
+  const models = merged.map((id) => {
+    const existing = byId.get(id);
+    if (existing) return existing;
+    const bare = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+    return { id: `${provider.id}/${id}`, label: bare };
+  });
+  return { ...provider, models };
 }
 
 const CUSTOM_MANUAL_VALUE = "__custom_manual__";
@@ -255,20 +257,73 @@ async function runCustomFlow(profile: string): Promise<CustomFlowResult> {
 }
 
 async function promptSubscriptionLogin(): Promise<void> {
-  const spinner = ora("Starting ChatGPT subscription sign-in...").start();
+  console.log("Signing in to OpenAI Codex...");
+  console.log("(Crawl-Job creates its own session \u2014 won't affect Codex CLI or VS Code)");
+  console.log();
   try {
     await loginWithDeviceCode({
-      onUserCode: (code: string, url: string) => {
-        spinner.stop();
-        console.log(chalk.cyan(`Open ${url} and enter code:`));
-        console.log(chalk.bold(code));
+      onUserCode: (code) => {
+        console.log("To continue, follow these steps:\n");
+        console.log("  1. Open this URL in your browser:");
+        console.log(chalk.blue(`     ${code.url}\n`));
+        console.log("  2. Enter this code:");
+        console.log(chalk.blue(`     ${code.userCode}\n`));
+        console.log("Waiting for sign-in... (press Ctrl+C to cancel)");
       }
     });
-    spinner.succeed("ChatGPT subscription connected (no API key needed).");
+    console.log();
+    console.log("Login successful!");
   } catch (error) {
-    spinner.fail(error instanceof Error ? error.message : "Subscription sign-in failed");
+    console.error(chalk.red(error instanceof Error ? error.message : "Subscription sign-in failed"));
     throw error;
   }
+}
+
+
+async function promptDeviceLogin(slug: OauthProvider, label: string): Promise<void> {
+  if (readDeviceTokens(slug)) {
+    console.log(chalk.green(`\u2714 ${label} already connected.`));
+    const again = await inquirer.prompt<{ res: boolean }>([
+      {
+        type: "confirm",
+        name: "res",
+        message: `Use the existing ${label} sign-in or sign in again?`,
+        default: false
+      }
+    ]);
+    if (!again.res) return;
+  }
+  try {
+    if (slug === "xai-oauth") await loginXaiDevice();
+    else await loginMinimaxDevice();
+    console.log();
+    console.log("Login successful!");
+  } catch (error) {
+    console.error(chalk.red(error instanceof Error ? error.message : "Device sign-in failed"));
+    throw error;
+  }
+}
+
+async function runAzureFoundryFlow(): Promise<string> {
+  const saved = getAzureFoundrySettings();
+  const answer = await inquirer.prompt<{ baseUrl: string }>([
+    {
+      type: "input",
+      name: "baseUrl",
+      message: "Azure Foundry base URL (e.g. https://<resource>.services.ai.azure.com/openai/v1):",
+      default: saved?.baseUrl ?? "",
+      validate: (value: string) => {
+        try {
+          const url = new URL(value.trim());
+          return url.protocol === "http:" || url.protocol === "https:" ? true : "Use an http:// or https:// address";
+        } catch {
+          return "That is not a valid URL";
+        }
+      }
+    }
+  ]);
+  saveAzureFoundrySettings({ baseUrl: answer.baseUrl.trim() });
+  return answer.baseUrl.trim().replace(/\/+$/, "");
 }
 
 async function promptAndValidateApiKey(provider: ProviderDefinition): Promise<string | null> {
@@ -335,13 +390,37 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
         {
           type: "search",
           name: "providerId",
-          message: "Select an AI Provider:",
+          message: "Select provider:",
           pageSize: 18,
           source: (term: string | undefined) => buildProviderChoices(term)
         }
       ]);
 
-      const provider = findProvider(providerAnswer.providerId);
+      let providerId: string = providerAnswer.providerId;
+      if (providerId.startsWith("group:")) {
+        const groupId = providerId.slice(6);
+        const groupRow = pickerRows().find((r) => r.kind === "group" && r.value === `group:${groupId}`);
+        if (groupRow) {
+          const memberChoices = groupRow.members.map((id) => {
+            const p = PROVIDERS.find((x) => x.id === id)!;
+            return { name: p.description || p.label, value: p.id };
+          });
+          const memberAnswer = await inquirer.prompt<{ memberId: string }>([
+            {
+              type: "search",
+              name: "memberId",
+              message: `Select ${groupRow.label} provider:`,
+              pageSize: 14,
+              source: (term: string | undefined) => {
+                const n = term?.trim().toLowerCase();
+                return n ? memberChoices.filter((c) => c.name.toLowerCase().includes(n) || c.value.toLowerCase().includes(n)) : memberChoices;
+              }
+            }
+          ]);
+          providerId = memberAnswer.memberId;
+        }
+      }
+      const provider = findProvider(providerId);
       let resolvedApiKey: string | null = null;
       let shouldCheckSavedKey = true;
       let customResult: CustomFlowResult | null = null;
@@ -443,6 +522,46 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
             }
           }
         }
+      } else if (provider.id === "xai-oauth" || provider.id === "minimax-oauth") {
+        await promptDeviceLogin(provider.id, provider.label);
+        shouldCheckSavedKey = false;
+      } else if (provider.id === "qwen-oauth") {
+        const qwen = readQwenCliTokens();
+        if (!qwen.ok) {
+          console.log(chalk.yellow(`${qwen.message} ${QWEN_OAUTH_DISCONTINUED}`));
+          return;
+        }
+        console.log(chalk.green(`\u2714 Qwen CLI sign-in found in ${qwen.path} (tokens refresh at runtime).`));
+        shouldCheckSavedKey = false;
+      } else if (provider.id === "azure-foundry") {
+        await runAzureFoundryFlow();
+        const promptedApiKey = await promptAndValidateApiKey(provider);
+        if (!promptedApiKey) {
+          console.log(chalk.yellow("Configuration cancelled."));
+          return;
+        }
+        resolvedApiKey = promptedApiKey;
+        const saveKeyAnswer = await inquirer.prompt<{ shouldSaveKey: boolean }>([
+          {
+            type: "confirm",
+            name: "shouldSaveKey",
+            message: "Save this key for future sessions?",
+            default: true
+          }
+        ]);
+        if (saveKeyAnswer.shouldSaveKey) {
+          const saveSpinner = ora("Saving API key...").start();
+          const saveResult = await saveProviderApiKey(provider.id, resolvedApiKey, profile);
+          if (saveResult.ok) {
+            saveSpinner.succeed(`API key saved (${saveResult.storage} storage).`);
+          } else {
+            saveSpinner.fail(saveResult.message);
+          }
+        }
+        shouldCheckSavedKey = false;
+      } else if (!provider.live) {
+        console.log(chalk.yellow(provider.authInstructions));
+        return;
       } else if (provider.authType === "oauth") {
         if (readSubscriptionTokens()) {
           console.log(chalk.green("✔ ChatGPT subscription already connected."));
@@ -469,17 +588,18 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
       if (customResult) {
         model = { id: customResult.modelId, label: customResult.label };
       } else {
+        const liveProvider = await withLiveModels(provider, resolvedApiKey);
         const modelAnswer = await inquirer.prompt<{ modelId: string }>([
           {
             type: "search",
             name: "modelId",
             message: `Select a model from ${provider.label}:`,
             pageSize: 14,
-            source: (term: string | undefined) => buildModelChoices(provider, term)
+            source: (term: string | undefined) => buildModelChoices(liveProvider, term)
           }
         ]);
 
-        const found = provider.models.find((item) => item.id === modelAnswer.modelId);
+        const found = liveProvider.models.find((item) => item.id === modelAnswer.modelId);
         if (!found) {
           throw new Error(`Model not found for provider ${provider.id}: ${modelAnswer.modelId}`);
         }
@@ -535,6 +655,10 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
                 ["CUSTOM_API_STYLE", customResult.server.style]
               ]
             : [];
+          if (provider.id === "azure-foundry") {
+            const azure = getAzureFoundrySettings(profile);
+            if (azure) extraEntries.push(["AZURE_FOUNDRY_BASE_URL", azure.baseUrl]);
+          }
           const outputPath = exportEnvSnippet(model.id, provider.authEnvVar, exportKey, { extraEntries });
           exportSpinner.succeed(`Exported configuration to ${outputPath}`);
         } catch (error) {

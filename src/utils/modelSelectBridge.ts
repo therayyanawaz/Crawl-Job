@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { CODEX_BACKEND_URL, readSubscriptionTokens } from './subscriptionAuth.js';
+import { readDeviceTokens } from './deviceOAuthAuth.js';
+import { readQwenCliTokens, QWEN_BASE_URL, QWEN_OAUTH_DISCONTINUED } from './qwenAuth.js';
 
 export type AuthMode = 'api_key' | 'subscription' | 'none';
 export type TransportMode = 'chat-completions' | 'responses' | 'codex-responses';
@@ -178,6 +180,218 @@ const PROVIDER_MAP: Record<string, ProviderConfigShape> = {
         authHeader: 'Authorization',
         extraHeaders: {},
     },
+    // Hermes catalog providers with an HTTP route (base URLs and key env
+    // vars from plugins/model-providers; see model-select providerRoutes).
+    // Non-HTTP transports (bedrock AWS SDK, vertex ADC, moa) stay
+    // catalog-only and fail closed; device-code OAuth providers carry
+    // tokens in storage/llm-device-oauth.json (see deviceOAuthAuth).
+    'kimi-coding-cn': {
+        baseUrl: 'https://api.moonshot.cn/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'minimax-cn': {
+        baseUrl: 'https://api.minimaxi.com/anthropic',
+        apiFormat: 'anthropic',
+        authHeader: 'x-api-key',
+        extraHeaders: { 'anthropic-version': '2023-06-01' },
+    },
+    'alibaba': {
+        baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'alibaba-cn': {
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'alibaba-token-plan': {
+        baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'alibaba-token-plan-cn': {
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'alibaba-coding-plan': {
+        baseUrl: 'https://coding-intl.dashscope.aliyuncs.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'alibaba-coding-plan-cn': {
+        baseUrl: 'https://coding.dashscope.aliyuncs.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'xiaomi': {
+        baseUrl: 'https://api.xiaomimimo.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'tencent-tokenhub': {
+        baseUrl: 'https://tokenhub.tencentmaas.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'tencent-tokenplan': {
+        baseUrl: 'https://api.lkeap.cloud.tencent.com/v1',
+        apiFormat: 'anthropic',
+        authHeader: 'x-api-key',
+        extraHeaders: { 'anthropic-version': '2023-06-01' },
+    },
+    'nvidia': {
+        baseUrl: 'https://integrate.api.nvidia.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'arcee': {
+        baseUrl: 'https://api.arcee.ai/api/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'gmi': {
+        baseUrl: 'https://api.gmi-serving.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'novita': {
+        baseUrl: 'https://api.novita.ai/openai/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'fireworks': {
+        baseUrl: 'https://api.fireworks.ai/inference/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'deepinfra': {
+        baseUrl: 'https://api.deepinfra.com/v1/openai',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'opencode-zen': {
+        baseUrl: 'https://opencode.ai/zen/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'opencode-go': {
+        baseUrl: 'https://opencode.ai/zen/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'ai-gateway': {
+        baseUrl: 'https://ai-gateway.vercel.sh/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'ollama-cloud': {
+        baseUrl: 'https://ollama.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'stepfun': {
+        baseUrl: 'https://api.stepfun.ai/step_plan/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'actual': {
+        baseUrl: 'https://api.actual.inc/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'commandcode': {
+        baseUrl: 'https://api.commandcode.ai/provider/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'commandcode-anthropic': {
+        baseUrl: 'https://api.commandcode.ai/provider/v1',
+        apiFormat: 'anthropic',
+        authHeader: 'x-api-key',
+        extraHeaders: { 'anthropic-version': '2023-06-01' },
+    },
+    'meta-ai': {
+        baseUrl: 'https://api.meta.ai/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'router': {
+        baseUrl: 'https://api.router.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'upstage': {
+        baseUrl: 'https://api.upstage.ai/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'nebius-token-factory': {
+        baseUrl: 'https://api.tokenfactory.nebius.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'xai-oauth': {
+        baseUrl: 'https://cli-chat-proxy.grok.com/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {
+            'X-XAI-Token-Auth': 'xai-grok-cli',
+            'x-authenticateresponse': 'authenticate-response',
+            'x-grok-client-mode': 'headless',
+            'x-grok-client-version': '1.0.67',
+            'x-grok-client-identifier': 'grok-shell',
+        },
+    },
+    'minimax-oauth': {
+        baseUrl: 'https://api.minimax.io/anthropic',
+        apiFormat: 'anthropic',
+        authHeader: 'x-api-key',
+        extraHeaders: { 'anthropic-version': '2023-06-01' },
+    },
+    'qwen-oauth': {
+        baseUrl: 'https://portal.qwen.ai/v1',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'azure-foundry': {
+        baseUrl: '',
+        apiFormat: 'openai',
+        authHeader: 'Authorization',
+        extraHeaders: {},
+    },
+    'bedrock': { baseUrl: '', apiFormat: 'openai', authHeader: null, extraHeaders: {} },
+    'vertex': { baseUrl: '', apiFormat: 'openai', authHeader: null, extraHeaders: {} },
+    'moa': { baseUrl: '', apiFormat: 'openai', authHeader: null, extraHeaders: {} },
     // Generic user-owned server. The shape is completed in buildConfig() from
     // CUSTOM_BASE_URL / CUSTOM_API_STYLE, so the defaults here are placeholders.
     custom: {
@@ -312,10 +526,37 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
 
     const providerEnvVar = getEnvVarName(provider);
     const isSubscription = provider === 'openai-codex';
+    const isDeviceOauth = provider === 'xai-oauth' || provider === 'minimax-oauth';
+    const isQwenOauth = provider === 'qwen-oauth';
+    const isAzureFoundry = provider === 'azure-foundry';
     const isCustom = provider === 'custom';
+    // Catalog-only Hermes providers (non-HTTP transports): fail closed.
+    // Azure Foundry completes its placeholder base URL below.
+    if (!providerDef.baseUrl && !isCustom && !isAzureFoundry) {
+        warnings.push(`provider "${provider}" is catalog-only in this project (no HTTP route); choose another provider`);
+        return {
+            provider,
+            modelId: fullModelId,
+            modelName,
+            apiKey: null,
+            authMode: 'api_key',
+            transport: 'chat-completions',
+            accountId: null,
+            reasoningEffort: null,
+            baseUrl: '',
+            apiFormat: 'openai',
+            authHeader: null,
+            extraHeaders: {},
+            timeoutMs: 120_000,
+            temperature: 0,
+            maxTokens: 4096,
+            fallback: null,
+            configError: warnings.join('; '),
+        };
+    }
     // A custom server may need no key at all (local gateways); the key stays
     // optional and is only sent when CUSTOM_API_KEY is set.
-    const requiresApiKey = !isSubscription && !isCustom && (providerDef.authHeader !== null || providerDef.apiFormat === 'gemini');
+    const requiresApiKey = !isSubscription && !isDeviceOauth && !isQwenOauth && !isCustom && (providerDef.authHeader !== null || providerDef.apiFormat === 'gemini');
 
     let apiFormat = providerDef.apiFormat;
     let authHeader = providerDef.authHeader;
@@ -353,6 +594,17 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
         }
     }
 
+    if (isAzureFoundry) {
+        const rawAzureBase = (process.env.AZURE_FOUNDRY_BASE_URL ?? '').trim() || (envVars.AZURE_FOUNDRY_BASE_URL ?? '').trim();
+        if (!rawAzureBase) {
+            warnings.push('missing AZURE_FOUNDRY_BASE_URL: set your Azure Foundry endpoint (for example https://<resource>.services.ai.azure.com/openai/v1)');
+        } else if (!isHttpUrl(rawAzureBase)) {
+            warnings.push('AZURE_FOUNDRY_BASE_URL is not a valid http(s) URL');
+        } else {
+            customBaseUrl = rawAzureBase.replace(/\/+$/, '');
+        }
+    }
+
     let apiKey: string | null = null;
     let accountId: string | null = null;
     if (isSubscription) {
@@ -363,7 +615,23 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
         } else {
             warnings.push('missing ChatGPT subscription sign-in: run `node model-select/dist/index.js login` (device code)');
         }
-    } else if (requiresApiKey || isCustom) {
+    } else if (isDeviceOauth) {
+        const device = readDeviceTokens(provider as 'xai-oauth' | 'minimax-oauth');
+        if (device && (device.expiresAt === 0 || device.expiresAt > Date.now())) {
+            apiKey = device.accessToken;
+        } else if (device) {
+            warnings.push(`expired ${provider} sign-in: run \`node model-select/dist/index.js login ${provider}\` (device code)`);
+        } else {
+            warnings.push(`missing ${provider} sign-in: run \`node model-select/dist/index.js login ${provider}\` (device code)`);
+        }
+    } else if (isQwenOauth) {
+        const qwen = readQwenCliTokens();
+        if (qwen && (qwen.expiresAt === 0 || qwen.expiresAt > Date.now())) {
+            apiKey = qwen.accessToken;
+        } else {
+            warnings.push(`missing Qwen CLI sign-in: ${QWEN_OAUTH_DISCONTINUED}`);
+        }
+    } else if (requiresApiKey || isCustom || isAzureFoundry) {
         // Only this provider's own variable — never another provider's key.
         const fromEnv = (process.env[providerEnvVar] ?? '').trim();
         const fromFile = (envVars[providerEnvVar] ?? '').trim();
@@ -377,8 +645,12 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
     if (provider === 'ollama') {
         baseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/+$/, '');
     }
-    if (isCustom) {
+    if (isCustom || isAzureFoundry) {
         baseUrl = customBaseUrl;
+    }
+    if (isQwenOauth) {
+        const qwenBase = (process.env.HERMES_QWEN_BASE_URL ?? '').trim().replace(/\/+$/, '');
+        baseUrl = qwenBase || QWEN_BASE_URL;
     }
 
     // Hermes rule for Copilot: GPT-family models use /responses, Claude/Gemini use /chat/completions.
@@ -397,7 +669,7 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
         modelId: fullModelId,
         modelName: effectiveModelName,
         apiKey,
-        authMode: isSubscription ? 'subscription' : (requiresApiKey || (isCustom && apiKey !== null)) ? 'api_key' : 'none',
+        authMode: isSubscription || isDeviceOauth || isQwenOauth ? 'subscription' : (requiresApiKey || isAzureFoundry || (isCustom && apiKey !== null)) ? 'api_key' : 'none',
         transport,
         accountId,
         reasoningEffort,
@@ -437,6 +709,14 @@ function getEnvVarName(provider: string): string {
         zai: 'ZAI_API_KEY',
         moonshot: 'MOONSHOT_API_KEY',
         'kimi-coding': 'MOONSHOT_API_KEY',
+        'kimi-coding-cn': 'KIMI_CN_API_KEY',
+        'minimax-cn': 'MINIMAX_CN_API_KEY',
+        alibaba: 'DASHSCOPE_API_KEY',
+        'alibaba-cn': 'DASHSCOPE_API_KEY',
+        'alibaba-token-plan': 'DASHSCOPE_API_KEY',
+        'alibaba-token-plan-cn': 'ALIBABA_TOKEN_PLAN_CN_API_KEY',
+        'alibaba-coding-plan': 'ALIBABA_CODING_PLAN_API_KEY',
+        'alibaba-coding-plan-cn': 'ALIBABA_CODING_PLAN_CN_API_KEY',
         xai: 'XAI_API_KEY',
         mistral: 'MISTRAL_API_KEY',
         deepseek: 'DEEPSEEK_API_KEY',
@@ -450,6 +730,28 @@ function getEnvVarName(provider: string): string {
         volcengine: 'VOLCENGINE_API_KEY',
         byteplus: 'BYTEPLUS_API_KEY',
         synthetic: 'HF_TOKEN',
+        'azure-foundry': 'AZURE_FOUNDRY_API_KEY',
+        novita: 'NOVITA_API_KEY',
+        gmi: 'GMI_API_KEY',
+        deepinfra: 'DEEPINFRA_API_KEY',
+        fireworks: 'FIREWORKS_API_KEY',
+        nvidia: 'NVIDIA_API_KEY',
+        arcee: 'ARCEEAI_API_KEY',
+        stepfun: 'STEPFUN_API_KEY',
+        xiaomi: 'XIAOMI_API_KEY',
+        'tencent-tokenhub': 'TOKENHUB_API_KEY',
+        'tencent-tokenplan': 'TENCENT_TOKENPLAN_API_KEY',
+        'opencode-zen': 'OPENCODE_ZEN_API_KEY',
+        'opencode-go': 'OPENCODE_GO_API_KEY',
+        'ai-gateway': 'AI_GATEWAY_API_KEY',
+        'ollama-cloud': 'OLLAMA_API_KEY',
+        actual: 'ACTUAL_API_KEY',
+        commandcode: 'COMMANDCODE_API_KEY',
+        'commandcode-anthropic': 'COMMANDCODE_API_KEY',
+        'meta-ai': 'META_MODEL_API_KEY',
+        router: 'RAMP_ROUTER_API_KEY',
+        upstage: 'UPSTAGE_API_KEY',
+        'nebius-token-factory': 'NEBIUS_API_KEY',
         custom: 'CUSTOM_API_KEY',
     };
 

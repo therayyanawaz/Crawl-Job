@@ -1,4 +1,5 @@
 import { getProviderById } from "../data/providers.js";
+import { getProviderRoute } from "../data/providerRoutes.js";
 import { readSubscriptionTokens } from "./subscription.js";
 import { customModelsHeaders, customModelsUrl, type CustomServerConfig } from "./custom.js";
 
@@ -202,13 +203,37 @@ export async function validateApiKey(providerId: string, apiKey: string): Promis
     };
   }
 
-  const config = VALIDATION_CONFIG[providerId];
+  const config = VALIDATION_CONFIG[providerId] ?? VALIDATION_CONFIG[provider.hermesSlug];
   if (!config) {
-    return {
-      state: "unverified",
-      valid: false,
-      message: "⚠ No verification endpoint is known for this provider; the key stays unverified"
-    };
+    // Generic Hermes route: the provider's own /models address with its
+    // own auth (same probe as the live picker). Catalog-only slugs have
+    // no base URL and stay unverified.
+    const route = getProviderRoute(provider.hermesSlug);
+    if (!route.baseUrl) {
+      return {
+        state: "unverified",
+        valid: false,
+        message: "⚠ This provider is catalog-only in this project (no HTTP route); the key stays unverified"
+      };
+    }
+    const modelsUrl = route.apiFormat === "anthropic" ? `${route.baseUrl}/v1/models` : `${route.baseUrl}/models`;
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (route.authHeader === "x-api-key") {
+      headers["x-api-key"] = apiKey;
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (route.authHeader === "Authorization") {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    try {
+      const response = await fetch(modelsUrl, { method: "GET", headers, signal: AbortSignal.timeout(5000) });
+      return getStatusResult(response.status);
+    } catch {
+      return {
+        state: "unverified",
+        valid: false,
+        message: "⚠ Could not reach the provider; the key is stored as unverified, not as valid"
+      };
+    }
   }
 
   const abortController = new AbortController();

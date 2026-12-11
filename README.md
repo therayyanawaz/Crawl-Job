@@ -179,6 +179,18 @@ ANTHROPIC_API_KEY=sk-ant-your-key-here
 | Custom server (OpenAI or Anthropic style) | `custom/<your-model-name>` | Optional; set `CUSTOM_BASE_URL` and `CUSTOM_API_STYLE` |
 | + more | Run `npm run setup:list` | — |
 
+Every provider in the list works here with its own key. Device-code
+sign-ins (OpenAI Codex, xAI Grok OAuth, MiniMax OAuth, and the Qwen CLI
+credential file) work here too: run
+`node model-select/dist/index.js login <provider>` and approve in your
+browser — tokens live in mode-0600 files under `storage/`, never in
+`.env.modelselect`. Azure Foundry takes your own endpoint
+(`AZURE_FOUNDRY_BASE_URL`) and key (`AZURE_FOUNDRY_API_KEY`). Only three
+providers stay `(catalog only)` because they need a vendor SDK, not HTTP
+(AWS Bedrock, Google Vertex, Mixture of Agents); selecting one stops with
+a clear reason instead of silently calling another provider, and the
+runtime fails closed.
+
 ### Backward Compatibility
 
 If no `.env.modelselect` exists, Crawl-Job falls back to legacy `OLLAMA_*` env vars.

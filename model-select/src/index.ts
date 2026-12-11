@@ -52,8 +52,9 @@ async function main(): Promise<void> {
 
     program
       .command("login")
-      .description("Sign in with a ChatGPT subscription via device code (no API key)")
-      .action(() => runLoginCommand());
+      .description("Sign in via device code (no API key)")
+      .argument("[provider]", "Provider slug: openai-codex (default), xai-oauth, minimax-oauth")
+      .action((provider: string | undefined) => runLoginCommand(provider));
 
     registerModelsCommand(program);
 

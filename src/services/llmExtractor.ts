@@ -3,6 +3,8 @@ import crypto from 'crypto';
 import { loadLLMConfig, type LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { DEFAULT_RETRY_POLICY, describeHealthProbe, extractResponsesText, foldSseStream, retryFetch } from './llmClient.js';
 import { ensureFreshSubscriptionTokens } from '../utils/subscriptionAuth.js';
+import { getValidDeviceToken } from '../utils/deviceOAuthAuth.js';
+import { ensureFreshQwenTokens } from '../utils/qwenAuth.js';
 import { ensureCopilotToken } from '../utils/copilotAuth.js';
 import { groundExtraction } from './grounding.js';
 
@@ -610,6 +612,14 @@ async function _extractWithConfig(
     if (activeConfig.transport === 'codex-responses') {
         const fresh = await ensureFreshSubscriptionTokens();
         if (fresh) activeConfig = { ...activeConfig, apiKey: fresh.accessToken, accountId: fresh.accountId };
+    }
+    if (activeConfig.provider === 'xai-oauth' || activeConfig.provider === 'minimax-oauth') {
+        const fresh = await getValidDeviceToken(activeConfig.provider as 'xai-oauth' | 'minimax-oauth');
+        if (fresh) activeConfig = { ...activeConfig, apiKey: fresh.accessToken };
+    }
+    if (activeConfig.provider === 'qwen-oauth') {
+        const fresh = await ensureFreshQwenTokens();
+        if (fresh) activeConfig = { ...activeConfig, apiKey: fresh.accessToken };
     }
     if (activeConfig.provider === 'github-copilot' && activeConfig.apiKey) {
         activeConfig = { ...activeConfig, apiKey: await ensureCopilotToken(activeConfig.apiKey) };

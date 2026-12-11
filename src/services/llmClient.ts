@@ -20,6 +20,8 @@
 import type { LLMProviderConfig } from '../utils/modelSelectBridge.js';
 import { redactText } from '../utils/redact.js';
 import { ensureFreshSubscriptionTokens } from '../utils/subscriptionAuth.js';
+import { getValidDeviceToken } from '../utils/deviceOAuthAuth.js';
+import { ensureFreshQwenTokens } from '../utils/qwenAuth.js';
 import { ensureCopilotToken } from '../utils/copilotAuth.js';
 
 export interface ChatMessage {
@@ -448,6 +450,14 @@ export async function executeChat(
     if (config.transport === 'codex-responses') {
         const fresh = await ensureFreshSubscriptionTokens();
         if (fresh) effectiveConfig = { ...config, apiKey: fresh.accessToken, accountId: fresh.accountId };
+    }
+    if (config.provider === 'xai-oauth' || config.provider === 'minimax-oauth') {
+        const fresh = await getValidDeviceToken(config.provider as 'xai-oauth' | 'minimax-oauth');
+        if (fresh) effectiveConfig = { ...effectiveConfig, apiKey: fresh.accessToken };
+    }
+    if (config.provider === 'qwen-oauth') {
+        const fresh = await ensureFreshQwenTokens();
+        if (fresh) effectiveConfig = { ...effectiveConfig, apiKey: fresh.accessToken };
     }
     if (config.provider === 'github-copilot' && config.apiKey) {
         const copilotToken = await ensureCopilotToken(config.apiKey);

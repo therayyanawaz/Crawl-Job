@@ -1,3 +1,26 @@
+// Provider list for the interactive picker and the `list` command.
+//
+// The rows come from the Hermes catalog (hermesCatalogData.ts): every
+// Hermes provider slug with a static model row, in Hermes canonical
+// order, mapped onto this project's routes by providerRoutes.ts.
+// A few project-only providers that Hermes does not carry as named
+// providers (Google direct, Groq, Cerebras, Volcano/BytePlus, Synthetic,
+// GitHub Copilot, local Ollama) keep their small verified lists below.
+//
+// Model ID shapes:
+//   - direct vendor:  "<provider>/<bare-model>" (bridge strips segment 1)
+//   - aggregator:     "<gateway>/<vendor>/<model>" (bridge keeps the rest)
+
+import {
+  HERMES_CANONICAL_PROVIDERS,
+  HERMES_OPENROUTER_MODELS,
+  HERMES_PROFILES,
+  HERMES_VERCEL_MODELS,
+  type HermesProviderProfile,
+} from "./hermesCatalogData.js";
+import { staticCatalog, xaiStaticCatalog, normalizeCatalogProvider, listedCanonicalProviders, groupCatalogProviders, providerGroupForSlug } from "./hermesCatalog.js";
+import { getProviderRoute, isAggregatorSlug, routeIsLive } from "./providerRoutes.js";
+
 export type AuthType = "api_key" | "oauth" | "none";
 
 export interface ModelDefinition {
@@ -8,10 +31,20 @@ export interface ModelDefinition {
 export interface ProviderDefinition {
   id: string;
   label: string;
+  /** Hermes `tui_desc`: the long picker text, or "" for project-only rows. */
+  description: string;
   authType: AuthType;
   authEnvVar: string | null;
   authInstructions: string;
   models: ModelDefinition[];
+  /** Hermes slug this row was built from (equals `id` for direct vendors). */
+  hermesSlug: string;
+  /** Hermes auth_type, verbatim (api_key, oauth_external, aws_sdk, ...). */
+  hermesAuthType: string;
+  /** Base URL this project calls; "" for catalog-only rows. */
+  baseUrl: string;
+  /** True when the runtime bridge can call this provider today. */
+  live: boolean;
 }
 
 export interface ProviderSection {
@@ -19,299 +52,337 @@ export interface ProviderSection {
   providerIds: string[];
 }
 
-export const PROVIDERS: ProviderDefinition[] = [
-  {
-    id: "anthropic",
-    label: "Anthropic (Claude)",
-    authType: "api_key",
-    authEnvVar: "ANTHROPIC_API_KEY",
-    authInstructions: "Get your key at https://console.anthropic.com",
-    models: [
-      { id: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5 (Best for complex tasks)" },
-      { id: "anthropic/claude-sonnet-5-5", label: "Claude Sonnet 5.5 (Balanced, most popular)" },
-      { id: "anthropic/claude-haiku-5-5", label: "Claude Haiku 5.5 (Fast, lightweight)" },
-      { id: "anthropic/claude-fable-5-2", label: "Claude Fable 5.2 (Long-context)" }
-    ]
-  },
-  {
-    id: "openai",
-    label: "OpenAI (GPT, API key)",
-    authType: "api_key",
-    authEnvVar: "OPENAI_API_KEY",
-    authInstructions: "Get your key at https://platform.openai.com/api-keys — or use the ChatGPT subscription entry below for device-code sign-in.",
-    models: [
-      { id: "openai/gpt-6.2-astra", label: "GPT-6.2 Astra (Frontier)" },
-      { id: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol" },
-      { id: "openai/gpt-6.1-terra", label: "GPT-6.1 Terra (Value)" },
-      { id: "openai/gpt-6-luna", label: "GPT-6 Luna (Fastest)" }
-    ]
-  },
-  {
-    id: "openai-codex",
-    label: "OpenAI Codex (ChatGPT subscription, device code)",
-    authType: "oauth",
-    authEnvVar: null,
-    authInstructions: "Run `model-select login` and enter the device code at https://auth.openai.com/codex/device — no API key needed.",
-    models: [
-      { id: "openai-codex/gpt-6.2-astra", label: "GPT-6.2 Astra (subscription)" },
-      { id: "openai-codex/gpt-6.2-sol", label: "GPT-6.2 Sol (subscription)" },
-      { id: "openai-codex/gpt-6.1-terra", label: "GPT-6.1 Terra (subscription)" },
-      { id: "openai-codex/gpt-6-luna", label: "GPT-6 Luna (subscription)" }
-    ]
-  },
-  {
-    id: "google",
-    label: "Google Gemini",
-    authType: "api_key",
-    authEnvVar: "GEMINI_API_KEY",
-    authInstructions: "Get your key at https://aistudio.google.com/app/apikey",
-    models: [
-      { id: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash (GA)" },
-      { id: "google/gemini-3.6-flash", label: "Gemini 3.6 Flash" },
-      { id: "google/gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Fastest)" },
-      { id: "google/gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview" }
-    ]
-  },
-  {
-    id: "zai",
-    label: "Z.AI / GLM (Zhipu AI)",
-    authType: "api_key",
-    authEnvVar: "ZAI_API_KEY",
-    authInstructions: "Get your key at https://api.z.ai",
-    models: [
-      { id: "zai/glm-5.4", label: "GLM-5.4 (Flagship)" },
-      { id: "zai/glm-5", label: "GLM-5 (Reasoning & Code)" },
-      { id: "zai/glm-4.7", label: "GLM-4.7 (Coding & Tool-calling)" },
-      { id: "zai/glm-4.6", label: "GLM-4.6" },
-      { id: "zai/glm-4.5-air", label: "GLM-4.5 Air (Lightweight)" }
-    ]
-  },
-  {
-    id: "moonshot",
-    label: "Moonshot AI (Kimi)",
-    authType: "api_key",
-    authEnvVar: "MOONSHOT_API_KEY",
-    authInstructions: "Get your key at https://platform.moonshot.ai",
-    models: [
-      { id: "moonshot/kimi-k3.1-pro", label: "Kimi K3.1 Pro (Flagship)" },
-      { id: "moonshot/kimi-k3.1-pro-highspeed", label: "Kimi K3.1 Pro Highspeed" },
-      { id: "moonshot/kimi-k3", label: "Kimi K3" }
-    ]
-  },
-  {
-    id: "xai",
-    label: "xAI (Grok)",
-    authType: "api_key",
-    authEnvVar: "XAI_API_KEY",
-    authInstructions: "Get your key at https://console.x.ai",
-    models: [
-      { id: "xai/grok-4.7", label: "Grok 4.7" },
-      { id: "xai/grok-4.6", label: "Grok 4.6" }
-    ]
-  },
-  {
-    id: "mistral",
-    label: "Mistral",
-    authType: "api_key",
-    authEnvVar: "MISTRAL_API_KEY",
-    authInstructions: "Get your key at https://console.mistral.ai",
-    models: [
-      { id: "mistral/mistral-large-latest", label: "Mistral Large (Latest)" },
-      { id: "mistral/mistral-small-latest", label: "Mistral Small (Latest)" }
-    ]
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek (via OpenRouter)",
-    authType: "api_key",
-    authEnvVar: "OPENROUTER_API_KEY",
-    authInstructions: "Get your OpenRouter key at https://openrouter.ai/keys",
-    models: [
-      { id: "openrouter/deepseek/deepseek-r1-0528", label: "DeepSeek R1" },
-      { id: "openrouter/deepseek/deepseek-chat", label: "DeepSeek V3 (deepseek-chat)" }
-    ]
-  },
-  {
-    id: "minimax",
-    label: "MiniMax",
-    authType: "api_key",
-    authEnvVar: "MINIMAX_API_KEY",
-    authInstructions: "Get your key at https://api.minimax.io",
-    models: [
-      { id: "minimax/MiniMax-M4", label: "MiniMax M4" },
-      { id: "synthetic/syn:large:text", label: "Synthetic Large Text (rotates current best)" }
-    ]
-  },
-  {
-    id: "volcengine",
-    label: "Volcano Engine / BytePlus (Doubao)",
-    authType: "api_key",
-    authEnvVar: "VOLCENGINE_API_KEY",
-    authInstructions: "Get your key at https://console.volcengine.com",
-    models: [
-      { id: "volcengine/doubao-seed-2-0-lite-260428", label: "Doubao Seed 2.0 Lite" },
-      { id: "volcengine/glm-5-2-260617", label: "GLM-5.2 (Volcano)" },
-      { id: "volcengine/kimi-k3-1-pro-261024", label: "Kimi K3.1 Pro (Volcano)" },
-      { id: "byteplus/dola-seed-2-1-turbo-260628", label: "BytePlus Dola Seed 2.1 Turbo" },
-      { id: "byteplus/seed-2-0-lite-260428", label: "BytePlus Seed 2.0 Lite" },
-      { id: "byteplus/glm-5-2-260617", label: "BytePlus GLM-5.2" }
-    ]
-  },
-  {
-    id: "groq",
-    label: "Groq (Fast Inference)",
-    authType: "api_key",
-    authEnvVar: "GROQ_API_KEY",
-    authInstructions: "Get your key at https://console.groq.com/keys",
-    models: [
-      { id: "groq/openai/gpt-oss-120b", label: "GPT-OSS 120B (Groq)" },
-      { id: "groq/openai/gpt-oss-20b", label: "GPT-OSS 20B (Groq)" },
-      { id: "groq/qwen/qwen3.8-27b", label: "Qwen3.8 27B (Groq, preview)" }
-    ]
-  },
-  {
-    id: "cerebras",
-    label: "Cerebras (Fast Inference)",
-    authType: "api_key",
-    authEnvVar: "CEREBRAS_API_KEY",
-    authInstructions: "Get your key at https://cloud.cerebras.ai",
-    models: [
-      { id: "cerebras/gpt-oss-120b", label: "GPT-OSS 120B (Cerebras)" },
-      { id: "cerebras/qwen-3.8-27b", label: "Qwen 3.8 27B (Cerebras)" }
-    ]
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter (Aggregator)",
-    authType: "api_key",
-    authEnvVar: "OPENROUTER_API_KEY",
-    authInstructions: "Get your key at https://openrouter.ai/keys",
-    models: [
-      { id: "openrouter/anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5 (via OpenRouter)" },
-      { id: "openrouter/google/gemini-3.8-flash", label: "Gemini 3.8 Flash (via OpenRouter)" },
-      {
-        id: "openrouter/meta-llama/llama-3.3-70b-instruct",
-        label: "Llama 3.3 70B (via OpenRouter)"
-      }
-    ]
-  },
-  {
-    id: "kilocode",
-    label: "Kilo Gateway",
-    authType: "api_key",
-    authEnvVar: "KILOCODE_API_KEY",
-    authInstructions: "Get your key at https://kilocode.ai",
-    models: [
-      { id: "kilocode/anthropic/claude-opus-5.5", label: "Claude Opus 5.5 (Kilo)" },
-      { id: "kilocode/z-ai/glm-5:free", label: "GLM-5 Free (Kilo)" },
-      { id: "kilocode/minimax/minimax-m3.1-flash", label: "MiniMax M3.1 Flash (Kilo)" },
-      { id: "kilocode/google/gemini-3.8-flash", label: "Gemini 3.8 Flash (Kilo)" },
-      { id: "kilocode/x-ai/grok-code-fast-1", label: "Grok Code Fast 1 (Kilo)" },
-      { id: "kilocode/moonshotai/kimi-k2.5", label: "Kimi K2.5 (Kilo)" },
-      { id: "kilocode/kilo-auto/free", label: "Auto Free — rotates free models (Kilo)" }
-    ]
-  },
-  {
-    id: "github_copilot",
-    label: "GitHub Copilot",
-    authType: "api_key",
-    authEnvVar: "GITHUB_TOKEN",
-    authInstructions: "Sign in with a GitHub token that has Copilot access: https://github.com/login/device or a PAT from https://github.com/settings/tokens — the app exchanges it for a Copilot token automatically.",
-    models: [
-      { id: "github-copilot/claude-sonnet-5.5", label: "Claude Sonnet 5.5 (Copilot)" },
-      { id: "github-copilot/gpt-6.2-sol", label: "GPT-6.2 Sol (Copilot)" },
-      { id: "github-copilot/gemini-3.8-flash", label: "Gemini 3.8 Flash (Copilot)" }
-    ]
-  },
-  {
-    id: "huggingface",
-    label: "Hugging Face Inference",
-    authType: "api_key",
-    authEnvVar: "HF_TOKEN",
-    authInstructions: "Get your token at https://huggingface.co/settings/tokens",
-    models: [
-      { id: "huggingface/deepseek-ai/DeepSeek-R1-0528", label: "DeepSeek R1 (HuggingFace)" }
-    ]
-  },
-    {
-    id: "custom",
-    label: "Custom server (OpenAI or Anthropic style)",
-    authType: "api_key",
-    authEnvVar: "CUSTOM_API_KEY",
-    authInstructions: "Enter the base URL of your own OpenAI- or Anthropic-compatible server. The key is optional for local servers.",
-    models: [
-      { id: "custom/manual", label: "Custom server — type or fetch a model name" }
-    ]
-  },
-  {
-    id: "ollama",
-    label: "Ollama (Local, No API Key)",
-    authType: "none",
-    authEnvVar: null,
-    authInstructions: "Install Ollama from https://ollama.ai and run `ollama serve`",
-    models: [
-      { id: "ollama/qwen3.5", label: "Qwen3.5 9B (Local, tools + vision)" },
-      { id: "ollama/qwen3.5:27b", label: "Qwen3.5 27B (Local)" },
-      { id: "ollama/qwen3.8:27b", label: "Qwen3.8 27B (Local)" },
-      { id: "ollama/llama3.3", label: "Llama 3.3 (Local)" },
-      { id: "ollama/gpt-oss", label: "GPT-OSS (Local)" },
-      { id: "ollama/mistral", label: "Mistral (Local)" },
-      { id: "ollama/deepseek-r1", label: "DeepSeek R1 (Local)" }
-    ]
-  },
-  {
-    id: "lmstudio",
-    label: "LM Studio (Local, No API Key)",
-    authType: "none",
-    authEnvVar: null,
-    authInstructions: "Download LM Studio from https://lmstudio.ai and start the local server",
-    models: [
-      { id: "lmstudio/minimax/minimax-m2", label: "MiniMax M2 (LM Studio)" },
-      { id: "lmstudio/meta/llama-3.3-70b", label: "Llama 3.3 70B (LM Studio)" },
-      { id: "lmstudio/qwen/qwen3.5-9b", label: "Qwen3.5 9B (LM Studio)" }
-    ]
+function bareLabel(bare: string, description?: string): string {
+  const pretty = bare
+    .replace(/:free$/, " (free)")
+    .replace(/-/g, " ")
+    .trim();
+  const titled = pretty.replace(/\b\w/g, (c) => c.toUpperCase());
+  return description ? `${titled} — ${description}` : titled;
+}
+
+function modelIdFor(slug: string, bare: string): string {
+  const route = getProviderRoute(slug);
+  const prefix = isAggregatorSlug(slug) ? slug : route.localProviderId;
+  return `${prefix}/${bare}`;
+}
+
+function descriptionsFor(slug: string): Map<string, string> {
+  const out = new Map<string, string>();
+  if (slug === "openrouter") {
+    for (const m of HERMES_OPENROUTER_MODELS) out.set(m.id, m.description);
   }
+  if (slug === "ai-gateway") {
+    for (const m of HERMES_VERCEL_MODELS) out.set(m.id, m.description);
+  }
+  return out;
+}
+
+function authTypeFor(slug: string, authEnvVar: string | null): AuthType {
+  if (slug === "openai-codex" || slug === "xai-oauth" || slug === "minimax-oauth" || slug === "qwen-oauth") return "oauth";
+  if (authEnvVar) return "api_key";
+  return "none";
+}
+
+function authInstructionsFor(slug: string, profile: HermesProviderProfile | null, authEnvVar: string | null): string {
+  if (slug === "openai-codex") {
+    return "Run `model-select login` and enter the device code at https://auth.openai.com/codex/device — no API key needed.";
+  }
+  if (slug === "qwen-oauth") return "Qwen OAuth was discontinued on 2026-04-15 and current Qwen CLI no longer creates ~/.qwen/oauth_creds.json. Pick an API-key provider instead: Alibaba Cloud (Token Plan), Alibaba Cloud (Coding Plan) or Qwen Cloud.";
+  if (slug === "bedrock") return "Uses your AWS SDK credentials (IAM role or AWS keys in the environment).";
+  if (slug === "vertex") return "Uses Google Cloud ADC / service-account credentials, not a static key.";
+  if (slug === "moa") return "Mixture of Agents runs in Hermes, not over plain HTTP. This project has no MoA route yet, so the run stops here instead of spending a key.";
+  if (slug === "azure-foundry") return "Enter your Azure Foundry endpoint and API key (stored as AZURE_FOUNDRY_API_KEY; endpoint as AZURE_FOUNDRY_BASE_URL).";
+  if (slug === "xai-oauth") return "Sign in to xAI Grok OAuth (SuperGrok / Premium+) with the browser device code — no API key needed.";
+  if (slug === "minimax-oauth") return "MiniMax OAuth device-code sign-in on the MiniMax portal — no API key needed.";
+  if (slug === "custom") {
+    return "Enter the base URL of your own OpenAI- or Anthropic-compatible server. The key is optional for local servers.";
+  }
+  if (profile?.signup_url) {
+    return `Get your key at ${profile.signup_url} (stored as ${authEnvVar ?? "the provider key"}).`;
+  }
+  if (profile?.description) return profile.description;
+  if (authEnvVar) return `Set ${authEnvVar} or paste the key when asked.`;
+  if (slug === "vertex") return "Uses Google Cloud ADC / service-account credentials, not a static key.";
+  if (slug === "ollama" || slug === "lmstudio") return "No API key needed. Make sure the local server is running.";
+  return "No API key needed for this provider.";
+}
+
+function buildFromHermes(slug: string): ProviderDefinition | null {
+  // `moonshot` is a Hermes alias of kimi-coding; keep its row addressable
+  // under its own id so saved configs with MODEL_ID=moonshot/<model> work.
+  const normalized = slug === "moonshot" ? slug : normalizeCatalogProvider(slug);
+  const bareModels =
+    normalized === "xai" || normalized === "xai-oauth" ? xaiStaticCatalog() : staticCatalog(normalized);
+  if (bareModels.length === 0) return null;
+  const route = getProviderRoute(normalized === "moonshot" ? "kimi-coding" : normalized);
+  const profile = HERMES_PROFILES[normalized] ?? null;
+  const canonical = HERMES_CANONICAL_PROVIDERS.find((p) => p.slug === normalized) ?? null;
+  const descriptions = descriptionsFor(normalized);
+  const authEnvVar = route.authEnvVar;
+  const catalogOnly = !routeIsLive(normalized === "moonshot" ? "kimi-coding" : normalized);
+  return {
+    id: normalized === "moonshot" ? "moonshot" : (route.localProviderId === normalized || isAggregatorSlug(normalized) ? normalized : route.localProviderId),
+    label: displayLabel(normalized, profile),
+    description: canonical ? (catalogOnly ? `${canonical.tui_desc} (catalog only)` : canonical.tui_desc) : "",
+    authType: authTypeFor(normalized, authEnvVar),
+    authEnvVar,
+    authInstructions: authInstructionsFor(normalized, profile, authEnvVar),
+    models: bareModels.map((bare) => ({
+      id: normalized === "moonshot" ? `moonshot/${bare}` : modelIdFor(normalized, bare),
+      label: bareLabel(bare, descriptions.get(bare) || undefined),
+    })),
+    hermesSlug: normalized === "moonshot" ? "kimi-coding" : normalized,
+    hermesAuthType: route.hermesAuthType,
+    baseUrl: route.baseUrl,
+    live: !catalogOnly,
+  };
+}
+
+function labelOf(slug: string): string {
+  const canonical = HERMES_CANONICAL_PROVIDERS.find((p) => p.slug === slug);
+  if (canonical) return canonical.label;
+  if (slug === "moonshot") return "Moonshot (Kimi API)";
+  return HERMES_PROFILES[slug]?.display_name ?? slug;
+}
+
+/** Display label: canonical Hermes label first, profile name second. */
+function displayLabel(slug: string, profile: HermesProviderProfile | null): string {
+  return labelOf(slug) || profile?.display_name || slug;
+}
+
+function descriptionFor(id: string): string {
+  if (id === "google") return "Google AI Studio (Native Gemini API)";
+  const canonical = HERMES_CANONICAL_PROVIDERS.find((p) => p.slug === id);
+  if (canonical) return routeIsLive(id) ? canonical.tui_desc : `${canonical.tui_desc} (catalog only)`;
+  return "";
+}
+
+/** Project-only rows Hermes does not carry as named providers. */
+function localExtra(
+  id: string,
+  label: string,
+  authEnvVar: string | null,
+  authInstructions: string,
+  models: Array<[string, string]>,
+): ProviderDefinition {
+  const route = getProviderRoute(id);
+  const canonical = HERMES_CANONICAL_PROVIDERS.find((p) => p.slug === id) ?? null;
+  const description = canonical ? (routeIsLive(id) ? canonical.tui_desc : `${canonical.tui_desc} (catalog only)`) : descriptionFor(id);
+  const labelX = label;
+  return {
+    id,
+    label: labelX,
+    description,
+    authType: authEnvVar ? "api_key" : "none",
+    authEnvVar,
+    authInstructions,
+    models: models.map(([bare, text]) => ({ id: `${id}/${bare}`, label: text })),
+    hermesSlug: id,
+    hermesAuthType: route.hermesAuthType,
+    baseUrl: route.baseUrl,
+    live: routeIsLive(id),
+  };
+}
+
+const LOCAL_EXTRAS: ProviderDefinition[] = [
+  localExtra("google", "Google AI Studio", "GEMINI_API_KEY", "Get your key at https://aistudio.google.com/app/apikey", [
+    ["gemini-3.8-flash", "Gemini 3.8 Flash (GA)"],
+    ["gemini-3.6-flash", "Gemini 3.6 Flash"],
+    ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Fastest)"],
+    ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"],
+  ]),
+  localExtra("mistral", "Mistral", "MISTRAL_API_KEY", "Get your key at https://console.mistral.ai", [
+    ["mistral-large-latest", "Mistral Large (Latest)"],
+    ["mistral-small-latest", "Mistral Small (Latest)"],
+  ]),
+  localExtra("groq", "Groq (Fast Inference)", "GROQ_API_KEY", "Get your key at https://console.groq.com/keys", [
+    ["openai/gpt-oss-120b", "GPT-OSS 120B (Groq)"],
+    ["openai/gpt-oss-20b", "GPT-OSS 20B (Groq)"],
+    ["qwen/qwen3.8-27b", "Qwen3.8 27B (Groq, preview)"],
+  ]),
+  localExtra("cerebras", "Cerebras (Fast Inference)", "CEREBRAS_API_KEY", "Get your key at https://cloud.cerebras.ai", [
+    ["gpt-oss-120b", "GPT-OSS 120B (Cerebras)"],
+    ["qwen-3.8-27b", "Qwen 3.8 27B (Cerebras)"],
+  ]),
+  localExtra("volcengine", "Volcano Engine / BytePlus (Doubao)", "VOLCENGINE_API_KEY", "Get your key at https://console.volcengine.com", [
+    ["doubao-seed-2-0-lite-260428", "Doubao Seed 2.0 Lite"],
+    ["glm-5-2-260617", "GLM-5.2 (Volcano)"],
+    ["kimi-k3-1-pro-261024", "Kimi K3.1 Pro (Volcano)"],
+  ]),
+  localExtra("byteplus", "BytePlus (Doubao)", "BYTEPLUS_API_KEY", "Get your key at https://console.byteplus.com", [
+    ["dola-seed-2-1-turbo-260628", "BytePlus Dola Seed 2.1 Turbo"],
+    ["seed-2-0-lite-260428", "BytePlus Seed 2.0 Lite"],
+    ["glm-5-2-260617", "BytePlus GLM-5.2"],
+  ]),
+  localExtra("synthetic", "Synthetic", "HF_TOKEN", "Get your token at https://synthetic.new", [
+    ["syn:large:text", "Synthetic Large Text (rotates current best)"],
+  ]),
+  localExtra(
+    "github-copilot",
+    "GitHub Copilot",
+    "GITHUB_TOKEN",
+    "Sign in with a GitHub token that has Copilot access: https://github.com/login/device or a PAT from https://github.com/settings/tokens — the app exchanges it for a Copilot token automatically.",
+    [
+      ["claude-sonnet-5.5", "Claude Sonnet 5.5 (Copilot)"],
+      ["gpt-6.2-sol", "GPT-6.2 Sol (Copilot)"],
+      ["gemini-3.8-flash", "Gemini 3.8 Flash (Copilot)"],
+    ],
+  ),
+  localExtra("ollama", "Ollama (Local, No API Key)", null, "Install Ollama from https://ollama.ai and run `ollama serve`", [
+    ["qwen3.5", "Qwen3.5 9B (Local, tools + vision)"],
+    ["qwen3.5:27b", "Qwen3.5 27B (Local)"],
+    ["qwen3.8:27b", "Qwen3.8 27B (Local)"],
+    ["llama3.3", "Llama 3.3 (Local)"],
+    ["gpt-oss", "GPT-OSS (Local)"],
+    ["mistral", "Mistral (Local)"],
+    ["deepseek-r1", "DeepSeek R1 (Local)"],
+  ]),
+  localExtra("lmstudio", "LM Studio (Local, No API Key)", null, "Download LM Studio from https://lmstudio.ai and start the local server", [
+    ["minimax/minimax-m2", "MiniMax M2 (LM Studio)"],
+    ["meta/llama-3.3-70b", "Llama 3.3 70B (LM Studio)"],
+    ["qwen/qwen3.5-9b", "Qwen3.5 9B (LM Studio)"],
+  ]),
+  localExtra("custom", "Custom server (OpenAI or Anthropic style)", "CUSTOM_API_KEY", "Enter the base URL of your own OpenAI- or Anthropic-compatible server. The key is optional for local servers.", [
+    ["manual", "Custom server — type or fetch a model name"],
+  ]),
 ];
 
-export const PROVIDER_SECTIONS: ProviderSection[] = [
-  {
-    title: "── Cloud Providers ──",
-    providerIds: [
-      "anthropic",
-      "openai",
-      "openai-codex",
-      "google",
-      "zai",
-      "moonshot",
-      "xai",
-      "mistral",
-      "deepseek",
-      "minimax",
-      "volcengine"
-    ]
-  },
-  {
-    title: "── Fast Inference ──",
-    providerIds: ["groq", "cerebras"]
-  },
-  {
-    title: "── Aggregators & Gateways ──",
-    providerIds: ["openrouter", "kilocode", "github_copilot", "huggingface"]
-  },
-  {
-    title: "── Local (No Cost, No API Key) ──",
-    providerIds: ["ollama", "lmstudio"]
-  },
-  {
-    title: "── Your Own Server ──",
-    providerIds: ["custom"]
+/** Providers Hermes serves live-only; the picker lists their catalog row here. */
+const CATALOG_ONLY_MODEL_ROWS: Record<string, Array<[string, string]>> = {
+  deepinfra: [["deepseek-ai/DeepSeek-V4-Flash", "DeepSeek V4 Flash (DeepInfra)"]],
+  actual: [["main", "Actual main model"]],
+  router: [["gpt-5.4-mini", "GPT-5.4 Mini (Router default)"]],
+  "ollama-cloud": [["qwen3.5", "Qwen3.5 (Ollama Cloud)"]],
+  "azure-foundry": [["gpt-5.5", "GPT-5.5 (Azure Foundry)"]],
+  "qwen-oauth": [["qwen3.8-max", "Qwen3.8 Max (Qwen OAuth)"]],
+};
+
+function catalogOnlyRow(slug: string): ProviderDefinition {
+  const models = CATALOG_ONLY_MODEL_ROWS[slug];
+  const extra = LOCAL_EXTRAS.find((p) => p.id === slug);
+  const base = extra ?? buildFromHermes(slug);
+  if (base) return base;
+  const route = getProviderRoute(slug);
+  return {
+    id: slug,
+    label: labelOf(slug),
+    description: descriptionFor(slug),
+    authType: route.authEnvVar ? "api_key" : "none",
+    authEnvVar: route.authEnvVar,
+    authInstructions: authInstructionsFor(slug, HERMES_PROFILES[slug] ?? null, route.authEnvVar),
+    models: models.map(([bare, text]) => ({ id: `${slug}/${bare}`, label: text })),
+    hermesSlug: slug,
+    hermesAuthType: route.hermesAuthType,
+    baseUrl: route.baseUrl,
+    live: routeIsLive(slug),
+  };
+}
+
+function buildProviders(): ProviderDefinition[] {
+  const out: ProviderDefinition[] = [];
+  const seen = new Set<string>();
+  const push = (def: ProviderDefinition | null) => {
+    if (!def || seen.has(def.id)) return;
+    seen.add(def.id);
+    out.push(def);
+  };
+  for (const entry of HERMES_CANONICAL_PROVIDERS) {
+    if (entry.slug === "lmstudio") continue; // local extra below carries the models
+    push(buildFromHermes(entry.slug));
   }
-];
+  // Project-only Hermes rows with no canonical entry (moonshot alias row,
+  // alibaba regional/plans, misc gateways) — built from the static catalog.
+  for (const slug of Object.keys(HERMES_PROFILES)) {
+    if (!HERMES_CANONICAL_PROVIDERS.some((p) => p.slug === slug)) push(buildFromHermes(slug));
+  }
+  for (const slug of ["moonshot", "fireworks", "ollama-cloud", "actual", "deepinfra", "router", "azure-foundry", "qwen-oauth"]) {
+    push(buildFromHermes(slug));
+  }
+  for (const extra of LOCAL_EXTRAS) push(extra);
+  for (const slug of Object.keys(CATALOG_ONLY_MODEL_ROWS)) push(catalogOnlyRow(slug));
+  return out;
+}
+
+export const PROVIDERS: ProviderDefinition[] = buildProviders();
+
+function section(title: string, ids: string[]): ProviderSection {
+  const available = new Set(PROVIDERS.map((p) => p.id));
+  return { title, providerIds: ids.filter((id) => available.has(id)) };
+}
+
+export const PROVIDER_SECTIONS: ProviderSection[] = [];
+
+/**
+ * Hermes picker rows, exactly as the Hermes TUI shows them:
+ * `listed_canonical_providers()` order folded by `group_providers()`.
+ * Each row is either a single provider or a `▸` group. Crawl-Job-only
+ * providers with no Hermes canonical row are appended after, in the
+ * order they were built, so no Hermes row moves.
+ */
+export interface ProviderPickerRow {
+  kind: "single" | "group";
+  /** Provider id for singles; group id (`group:<id>`) for groups. */
+  value: string;
+  /** Display text: Hermes `tui_desc` for singles, `<label> (…)` for groups. */
+  name: string;
+  label: string;
+  description: string;
+  members: string[];
+}
+
+export function pickerRows(): ProviderPickerRow[] {
+  const bySlug = new Map(PROVIDERS.map((p) => [p.hermesSlug, p]));
+  const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
+  const listedSlugs = listedCanonicalProviders().map((r) => r.slug);
+  // Hermes core has no google row; the user's screen shows Google AI Studio
+  // between Hugging Face and Google Vertex AI. Insert it there.
+  const withGoogle: string[] = [];
+  for (const slug of listedSlugs) {
+    withGoogle.push(slug);
+    if (slug === "huggingface") withGoogle.push("google");
+  }
+  if (!withGoogle.includes("google")) withGoogle.push("google");
+  const present = withGoogle.filter((slug) => bySlug.has(slug) || slug === "google");
+  const folded = groupCatalogProviders(present);
+  const rows: ProviderPickerRow[] = [];
+  for (const row of folded) {
+    if (row.kind === "single") {
+      const provider = bySlug.get(row.slug) ?? byId.get(row.slug);
+      if (!provider) continue;
+      rows.push({ kind: "single", value: provider.id, name: provider.description || provider.label, label: provider.label, description: provider.description, members: [provider.id] });
+    } else {
+      rows.push({ kind: "group", value: `group:${row.groupId}`, name: `${row.label} ▸ (${row.description})`, label: row.label, description: row.description, members: row.members.map((slug) => byId.get(slug)?.id ?? bySlug.get(slug)?.id ?? slug) });
+    }
+  }
+  const covered = new Set(rows.flatMap((r) => r.members));
+  for (const provider of PROVIDERS) {
+    if (covered.has(provider.id)) continue;
+    rows.push({ kind: "single", value: provider.id, name: provider.description || provider.label, label: provider.label, description: provider.description, members: [provider.id] });
+  }
+  return rows;
+}
+
+/** True when this provider belongs to a Hermes `▸` group. */
+export function providerInGroup(providerId: string): boolean {
+  const provider = PROVIDERS.find((p) => p.id === providerId);
+  const slug = provider?.hermesSlug ?? providerId;
+  return providerGroupForSlug(slug) !== "";
+}
 
 export function getProviderById(providerId: string): ProviderDefinition | undefined {
-  return PROVIDERS.find((provider) => provider.id === providerId);
+  const direct = PROVIDERS.find((provider) => provider.id === providerId);
+  if (direct) return direct;
+  const slug = normalizeCatalogProvider(providerId);
+  return PROVIDERS.find((provider) => provider.hermesSlug === slug || provider.id === slug);
 }
 
 export function getModelById(providerId: string, modelId: string): ModelDefinition | undefined {
-  return getProviderById(providerId)?.models.find((model) => model.id === modelId);
+  const provider = getProviderById(providerId);
+  if (!provider) return undefined;
+  const found = provider.models.find((model) => model.id === modelId);
+  if (found) return found;
+  // Saved configs may hold an alias-prefixed id; resolve via the Hermes slug.
+  const bare = modelId.includes("/") ? modelId.slice(modelId.indexOf("/") + 1) : modelId;
+  return provider.models.find((model) => model.id.endsWith(`/${bare}`));
 }

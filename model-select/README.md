@@ -155,7 +155,7 @@ Example:
 }
 ```
 
-Then place the provider ID into the appropriate group in `PROVIDER_SECTIONS`, run `npm run build`, and run `npm test`.
+The picker screen (`pickerRows` in `src/data/providers.ts`) follows the Hermes first screen exactly: canonical provider order folded by the Hermes groups, with `tui_desc` text and `▸` group rows. Project-only providers are appended after the Hermes rows. Run `npm run build`, and run `npm test`.
 
 ## Troubleshooting
 

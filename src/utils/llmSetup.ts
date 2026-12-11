@@ -10,9 +10,14 @@ import { loadLLMConfig, type LLMProviderConfig } from './modelSelectBridge.js';
  */
 function describeKeyState(config: LLMProviderConfig): string {
     if (config.authMode === 'subscription') {
-        return config.apiKey
-            ? `ChatGPT subscription${config.accountId ? ` (account ${config.accountId})` : ''}`
-            : 'missing — run `node model-select/dist/index.js login`';
+        if (config.apiKey) {
+            return config.provider === 'openai-codex'
+                ? `ChatGPT subscription${config.accountId ? ` (account ${config.accountId})` : ''}`
+                : 'signed in (device-code OAuth)';
+        }
+        return config.provider === 'openai-codex'
+            ? 'missing — run `node model-select/dist/index.js login`'
+            : `missing — run \`node model-select/dist/index.js login ${config.provider}\``;
     }
     if (config.authHeader === null && config.apiFormat !== 'gemini') return 'not required';
     if (!config.apiKey) return 'missing';

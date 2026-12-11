@@ -20,6 +20,10 @@ const costPer1MTokens: Record<string, number> = {
     openai: 12.0,
     // ChatGPT subscription: usage is covered by the plan, not per-token billing.
     'openai-codex': 0,
+    // Device-code OAuth sign-ins: usage is covered by the subscription plan.
+    'xai-oauth': 0,
+    'minimax-oauth': 0,
+    'qwen-oauth': 0,
     google: 3.5,
     groq: 0.27,
     cerebras: 0.6,
