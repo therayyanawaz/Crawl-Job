@@ -131,7 +131,7 @@
     "ollama"
   ],
   "author": "Md Rayyan Nawaz <therayyanawaz@gmail.com>",
-  "license": "ISC",
+  "license": "MIT",
   "description": "Crawl-Job: multi-platform crawler for the Indian job market — tiered scraping with Playwright, PostgreSQL, and Ollama LLM extraction",
   "dependencies": {
     "chalk": "^6.0.1",

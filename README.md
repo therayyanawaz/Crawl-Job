@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Node.js-22.15%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 22.15 or later">
   <img src="https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white" alt="TypeScript ESM">
   <img src="https://img.shields.io/badge/PostgreSQL-supported-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-ISC-blue.svg" alt="ISC license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -409,4 +409,4 @@ Use Crawl-Job only for sources you are authorized to access. Follow source terms
 
 ## License
 
-Crawl-Job is distributed under the [ISC License](LICENSE).
+Crawl-Job is distributed under the [MIT License](LICENSE).
