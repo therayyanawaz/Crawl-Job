@@ -1,337 +1,412 @@
-# 🚀 Job Crawler
+<p align="center">
+  <img src="docs/assets/crawl-job-hero.svg" alt="Crawl-Job: collect job listings from many sources, run them through one validated ingestion pipeline, and store the results" width="100%">
+</p>
 
-Reliable TypeScript crawler for fresher and early-career jobs using **API + RSS + HTTP + Playwright** with deduplication, PostgreSQL persistence, health checks, and alerting.
+<h1 align="center">Crawl-Job</h1>
 
-## ✨ Why this setup works
+<p align="center">
+  A configurable, local-first job discovery and application operations toolkit.<br>
+  <strong>Collect. Normalize. Deduplicate. Track.</strong>
+</p>
 
-Most scrapers depend too heavily on one source.
-This project uses a tiered strategy so collection continues even when one source underperforms.
+<p align="center">
+  <a href="https://github.com/therayyanawaz/Crawl-Job/actions/workflows/ci.yml"><img src="https://github.com/therayyanawaz/Crawl-Job/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow"></a>
+  <img src="https://img.shields.io/badge/Node.js-22.15%2B-339933?logo=nodedotjs&logoColor=white" alt="Node.js 22.15 or later">
+  <img src="https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white" alt="TypeScript ESM">
+  <img src="https://img.shields.io/badge/PostgreSQL-supported-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-ISC-blue.svg" alt="ISC license"></a>
+</p>
 
-- 🧠 Starts with low-cost, stable sources first
-- 🛡️ Escalates to headless crawling only when needed
-- 🔁 Deduplicates continuously across runs
-- 📦 Persists clean records into PostgreSQL
-- 📊 Monitors itself with metrics + health reporting
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="docs/OPERATIONS.md">Operations guide</a>
+</p>
 
-## 📋 What this actually does
+---
 
-`docs/CAPABILITIES.md` is the generated list of what works, what proves it and
-where each part stops. It is rendered from `docs/CAPABILITIES.json`, and
-`npm run docs:check` fails when the page, the file paths or the test names stop
-agreeing with the repository — so a claim in these docs is checked, not just
-written.
+Crawl-Job gathers job listings from public feeds, search APIs, company career systems, and selected job portals. It validates and normalizes records through a shared ingestion path, writes them to a Crawlee dataset and PostgreSQL, and reports how each source performed.
 
-## 🏗️ Crawl architecture
+The repository also includes a command-line application tracker backed by Markdown and SQLite. It supports status history, follow-up planning, job-description evaluation, and report generation.
 
-```text
-Tier 0 (pre-source)
-  Himalayas RSS (runs before orchestrator)
-        |
-        v
-Orchestrator tiers
-  - Serper API
-  - Jobicy RSS
-  - Indeed RSS
-  - Internshala HTTP
-  - Naukri API/HTTP
-        |
-        v
-Headless tier (Playwright, conditional unless paid proxy)
-  - Cutshort
-  - Foundit
-  - Shine
-  - TimesJobs
-  - Wellfound
-  - Optional: Indeed, LinkedIn
-```
+> [!NOTE]
+> Crawl-Job is a CLI and scheduled worker. It does not provide a web dashboard or HTTP API. Live-source availability depends on the provider, current site behavior, network access, and your configuration.
 
-### 🎯 Headless activation logic
+## What you get
 
-- ✅ Always run if paid/residential proxy is detected
-- Otherwise launch when no jobs were stored, or when a source fails and coverage is below `HEADLESS_SKIP_THRESHOLD`.
-- Set `HEADLESS_ALWAYS=1` to force browser crawling. Proxy setup runs only when the browser tier is selected.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>01 &nbsp; Discovery</strong><br>
+      RSS, search, HTTP, ATS, and optional Playwright collection paths let you combine providers without requiring a browser for every source.
+    </td>
+    <td width="50%" valign="top">
+      <strong>02 &nbsp; Data quality</strong><br>
+      Schema checks, canonical identity, duplicate suppression, source outcomes, and a shared persistence path keep records inspectable.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>03 &nbsp; Operations</strong><br>
+      Health reports, metrics, rate-limit controls, alerts, archive workflows, paid-search admission, and deployment checks support routine operation.
+    </td>
+    <td width="50%" valign="top">
+      <strong>04 &nbsp; Applications</strong><br>
+      A Markdown-first tracker, SQLite query index, follow-up cadence, evaluation, ATS-safe PDFs, and analysis tools support the application workflow.
+    </td>
+  </tr>
+</table>
 
-## 🌐 Source matrix
+## How it works
 
-| Source | Mode | Default | Notes |
-| --- | --- | --- | --- |
-| Himalayas | RSS | Enabled | Pre-source run before orchestrator |
-| Serper | API | Enabled | Requires `SERPER_API_KEY` |
-| Jobicy | RSS | Enabled | Low-cost supplement |
-| Indeed | RSS | Enabled | Lightweight feed ingestion |
-| Internshala | HTTP + Cheerio | Enabled | Internship-oriented source |
-| Naukri | JSON API + HTML fallback | Enabled | API first, HTML fallback |
-| Cutshort | Playwright | Enabled in headless tier | Runs when headless is active |
-| Foundit | Playwright | Enabled in headless tier | Runs when headless is active |
-| Shine | Playwright | Enabled in headless tier | Runs when headless is active |
-| TimesJobs | Playwright | Enabled in headless tier | Runs when headless is active |
-| Wellfound | Playwright | Enabled in headless tier | Runs when headless is active |
-| Indeed (headless) | Playwright | Disabled | Enable with `ENABLE_INDEED=true` |
-| LinkedIn (headless) | Playwright | Disabled | Enable with `ENABLE_LINKEDIN=true` + `LINKEDIN_COOKIE` |
+~~~mermaid
+flowchart LR
+    Q["Search queries<br/>Portal configuration"] --> F["RSS and feeds"]
+    Q --> A["Search APIs"]
+    Q --> H["HTTP sources"]
+    Q --> T["ATS and company providers"]
+    Q --> B["Optional browser routes"]
 
-## 🧰 Tech stack
+    F --> N["Normalize<br/>Validate"]
+    A --> N
+    H --> N
+    T --> R["Filter and rank"]
+    R --> N
+    B --> N
 
-- Node.js 22.15.0 or later (`.nvmrc` pins per-machine version used for dev; `engines` in `package.json` is the floor)
-- TypeScript
-- Crawlee 4 + Playwright
-- PostgreSQL (`pg`)
-- Zod for env/schema validation
+    N --> D["Identity and dedup"]
+    D --> I["Shared ingestion"]
+    I --> DS["Crawlee dataset"]
+    I --> PG["PostgreSQL"]
+    I --> M["Metrics and health"]
+~~~
 
-## ⚡ Quick start
+The main crawler tries lightweight collection first. The Playwright tier is conditional: it starts when earlier collection is empty or known to be incomplete, and <code>HEADLESS_ALWAYS=1</code> can force it. Indeed and LinkedIn browser routes are off by default.
 
-### 1) Install dependencies
+Browser outcomes distinguish a valid empty result from a block, navigation failure, partial extraction, or page-layout drift. A model-assisted extractor can help with eligible drift or partial pages; it is optional and the selector path remains available.
 
-```bash
-npm install
-npx playwright install --with-deps chromium
-```
+The application tracker is a separate local workflow:
 
-### 2) Configure environment
+~~~mermaid
+flowchart LR
+    MD["Applications Markdown"] --> SYNC["Sync"]
+    SYNC --> DB["SQLite index"]
+    DB --> QUERY["Query, history, cadence"]
+    QUERY --> REPORT["Analysis and reports"]
+~~~
 
-```bash
+For implementation detail and known limits, see [Architecture](docs/ARCHITECTURE.md) and the [capability register](docs/CAPABILITIES.md).
+
+## Sources and adapters
+
+| Path | Included sources | Notes |
+| --- | --- | --- |
+| RSS | Himalayas, Jobicy, Indeed | Lightweight collection; no browser required. |
+| Search API | Serper; a standalone JSearch adapter module | Serper is disabled when <code>SERPER_API_KEY</code> is absent. JSearch is not called by the default orchestrator. |
+| Direct HTTP | Internshala, Naukri | Parses source data without Playwright. |
+| Provider plugins | Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, Recruitee, IBM, and more | Dynamically loaded from <code>src/providers/</code> and selected through portal configuration. |
+| Remote-feed plugins | RemoteOK, Remotive, Working Nomads | Used by the provider system when company entries are not configured. |
+| Browser routes | Cutshort, Foundit, Shine, TimesJobs, Wellfound | Requires Chromium and depends on current site markup. |
+| Optional browser routes | Indeed, LinkedIn | Disabled unless enabled explicitly. |
+
+Additional provider modules include Arbeitsagentur, Glints, JobStreet, and SolidJobs. Live availability and access rules vary by site. The [capability register](docs/CAPABILITIES.md) records what is fixture-tested and where live verification is still needed.
+
+## Quick start
+
+### Prerequisites
+
+| Requirement | Version or use |
+| --- | --- |
+| Node.js | Minimum supported: <code>22.15.0</code>. The repository pins <code>22.23.1</code> in <code>.nvmrc</code>. |
+| PostgreSQL | Used for durable crawl-job persistence; CI runs PostgreSQL 16. |
+| Chromium | Optional until you run browser routes or PDF generation that launches Playwright. |
+| Model provider | Optional for extraction and evaluation workflows. |
+
+See [runtime policy](docs/RUNTIME.md) for the supported Node versions.
+
+### 1. Install dependencies
+
+~~~bash
+nvm install
+nvm use
+npm ci
+~~~
+
+On Windows without <code>nvm</code>, install Node.js 22.15.0 or later. Install the browser only if you need it:
+
+~~~bash
+npx playwright install chromium
+~~~
+
+On Linux, Playwright can install required operating-system packages with <code>npx playwright install --with-deps chromium</code>.
+
+### 2. Create the environment file
+
+~~~bash
 cp .env.example .env
-```
+~~~
 
-Minimum recommended values:
+In PowerShell:
 
-```bash
-# Database (either DATABASE_URL or PG* variables)
-PGHOST=localhost
-PGPORT=5432
-PGDATABASE=attack
-PGUSER=crawler
+~~~powershell
+Copy-Item .env.example .env
+~~~
 
-# Required API key
-SERPER_API_KEY=your_real_key
+Set your database connection in <code>.env</code>:
 
-# Optional proxies (comma-separated)
-PROXY_URLS=http://proxy.example:8080
-```
+~~~dotenv
+DB_HOST=localhost
+DB_PORT=5432
+DB_USER=crawl_job
+DB_PASSWORD=replace-with-a-long-local-secret
+DB_NAME=crawl_job
+~~~
 
-### 3) Prepare PostgreSQL
+Create a PostgreSQL role and database using your normal database administration workflow. For <code>psql</code>, run as a database administrator and replace the example password:
 
-```bash
-sudo -u postgres psql <<'SQL'
-CREATE USER crawler WITH PASSWORD 'change_me';
-CREATE DATABASE attack OWNER crawler;
-GRANT ALL PRIVILEGES ON DATABASE attack TO crawler;
-SQL
-```
+~~~sql
+CREATE ROLE crawl_job LOGIN PASSWORD 'replace-with-a-long-local-secret';
+CREATE DATABASE crawl_job OWNER crawl_job;
+~~~
 
-Then apply migrations:
+API keys are optional and should be added only for sources you intend to use. Paid API requests may incur charges. Do not commit your <code>.env</code> file.
 
-```bash
+### 3. Validate, migrate, and start
+
+~~~bash
+npm run env:check
 npm run db:migrate
-```
-
-### 4) Run crawler
-
-```bash
 npm start
-```
+~~~
 
-Verbose mode:
+For verbose logs use <code>npm run start:verbose</code>. For a compiled run, use <code>npm run build</code> followed by <code>npm run start:prod</code>.
 
-```bash
-npm run start:verbose
-```
+<details>
+  <summary><strong>Configure company career pages</strong></summary>
 
-## LLM Configuration
+Copy <code>config/portals.example.yml</code> to <code>config/portals.yml</code>. Replace or remove the sample company, then add the companies and filters you actually want:
 
-Crawl-Job uses AI to extract structured job data from scraped HTML pages.
-It supports **any AI provider** via the bundled `model-select` tool.
+~~~yaml
+tracked_companies:
+  - name: ExampleCo
+    careers_url: https://boards.greenhouse.io/exampleco
+~~~
 
-### Quick Setup (Recommended)
+Validate the file and see which adapters load:
 
-```bash
+~~~bash
+npm run validate:portals
+npm run providers:scan
+~~~
+
+</details>
+
+## Configuration
+
+The checked-in <code>.env.example</code> is the starting point. The [configuration reference](docs/CONFIGURATION.md) documents all supported variables and defaults.
+
+### Search and browser controls
+
+The crawler accepts JSON search queries through <code>SEARCH_QUERIES</code>:
+
+~~~dotenv
+SEARCH_QUERIES=[{"keywords":"junior software engineer","location":"India","maxResults":25}]
+~~~
+
+When unset, built-in queries are used. The YAML provider configuration has its own <code>search_queries</code> entries and uses <code>max_results</code>.
+
+| Variable | Use |
+| --- | --- |
+| <code>HEADLESS_SKIP_THRESHOLD</code> | Set the collection threshold for launching browser fallback. |
+| <code>HEADLESS_ALWAYS=1</code> | Force the browser tier. |
+| <code>HEADLESS_MAX_CONCURRENCY</code> | Cap browser concurrency. |
+| <code>ENABLE_DOMAIN_RATE_LIMITING=true</code> | Keep per-domain pacing controls enabled. |
+| <code>ENABLE_INDEED=true</code> | Enable Indeed browser routes. |
+| <code>ENABLE_LINKEDIN=true</code> | Enable LinkedIn browser routes. Use credentials only where authorized. |
+| <code>PROXY_URLS</code> | Optional comma-separated proxy endpoints; treat embedded credentials as secrets. |
+
+### Paid search budgets
+
+Paid-search admission can limit daily requests and estimated spend:
+
+~~~dotenv
+PAID_SEARCH_DAILY_REQUEST_BUDGET=100
+PAID_SEARCH_DAILY_COST_USD=5
+SERPER_COST_PER_REQUEST_USD=0.01
+~~~
+
+A request is reserved before it is sent, including failed or uncertain attempts. Estimates are local guardrails, not a statement of provider billing. See [paid search admission](docs/CONFIGURATION.md#paid-search-admission).
+
+### Candidate profile
+
+Candidate preferences live in <code>config/profile.yml</code>. The example profile is not loaded as an automatic fallback. Review the profile before using candidate-specific filters or evaluation.
+
+## Optional AI setup
+
+Model-assisted extraction and application evaluation require a configured provider. The selector-based extraction path remains available when no model is configured or a model call fails.
+
+Build and run the bundled provider selector:
+
+~~~bash
 npm --prefix model-select ci
 npm --prefix model-select run build
 npm run setup
-```
+~~~
 
-This launches an interactive CLI where you:
-1. Select your AI provider (Anthropic, OpenAI, Gemini, Ollama, Groq, and more)
-2. Enter your API key (validated live before saving), or sign in with a ChatGPT subscription
-3. Select a model
-4. Config is saved to `.env.modelselect` automatically
+This writes <code>.env.modelselect</code>, which is ignored by Git. The selector supports local providers such as Ollama and a catalog of remote providers. See the [model-select guide](model-select/README.md) for authentication and provider details.
 
-On next `npm start`, Crawl-Job reads `.env.modelselect` and uses your chosen provider.
+The evaluator omits CV contact details by default. Set <code>JD_EVALUATOR_SHARE_CV=true</code> only when you intend to send the full CV to the configured model provider.
 
-For a ChatGPT subscription, use the Codex entry (`openai-codex/...`). Run the setup tool's login command and sign in with the device code. No API key is needed.
+## Commands
 
-### Manual Setup
+### Build and test
 
-Create `.env.modelselect` in the project root:
-```env
-MODEL_ID=anthropic/claude-sonnet-5-5
-ANTHROPIC_API_KEY=sk-ant-your-key-here
-```
-
-### Supported Providers
-
-| Provider | Example Model ID | Needs API Key |
-|---|---|---|
-| Ollama (local) | `ollama/qwen3.5` | No |
-| LM Studio (local) | `lmstudio/meta/llama-3.3-70b` | No |
-| Anthropic | `anthropic/claude-sonnet-5-5` | Yes |
-| OpenAI | `openai/gpt-6.2-astra` | Yes |
-| OpenAI Codex (ChatGPT subscription) | `openai-codex/gpt-6.2-astra` | No, sign in instead |
-| Google Gemini | `google/gemini-3.8-flash` | Yes |
-| Groq | `groq/openai/gpt-oss-120b` | Yes |
-| OpenRouter | `openrouter/anthropic/claude-sonnet-5.5` | Yes |
-| Mistral | `mistral/mistral-large-latest` | Yes |
-| xAI / Grok | `xai/grok-4.7` | Yes |
-| Z.AI / GLM | `zai/glm-5` | Yes |
-| Custom server (OpenAI or Anthropic style) | `custom/<your-model-name>` | Optional; set `CUSTOM_BASE_URL` and `CUSTOM_API_STYLE` |
-| + more | Run `npm run setup:list` | — |
-
-Every provider in the list works here with its own key. Device-code
-sign-ins (OpenAI Codex, xAI Grok OAuth, MiniMax OAuth, and the Qwen CLI
-credential file) work here too: run
-`node model-select/dist/index.js login <provider>` and approve in your
-browser — tokens live in mode-0600 files under `storage/`, never in
-`.env.modelselect`. Azure Foundry takes your own endpoint
-(`AZURE_FOUNDRY_BASE_URL`) and key (`AZURE_FOUNDRY_API_KEY`). Only three
-providers stay `(catalog only)` because they need a vendor SDK, not HTTP
-(AWS Bedrock, Google Vertex, Mixture of Agents); selecting one stops with
-a clear reason instead of silently calling another provider, and the
-runtime fails closed.
-
-### Backward Compatibility
-
-If no `.env.modelselect` exists, Crawl-Job falls back to legacy `OLLAMA_*` env vars.
-Existing `.env` configurations continue to work with zero changes.
-
-## 📌 Command reference
-
-### Runtime and build
-
-- `npm run dev` - watch mode for `src/main.ts`
-- `npm start` - run crawler with `tsx`
-- `npm run start:verbose` - run crawler with verbose logs
-- `npm run build` - compile TypeScript to `dist/`
-- `npm run start:prod` - run compiled `dist/main.js`
-- `npm run typecheck` - strict type check without emitting files
-
-### Database
-
-- `npm run db:migrate` - create/alter `jobs` table and indexes
-- `npm run db:migrate:check` - test DB connectivity only
-
-### Data export and maintenance
-
-- `npm run export` - export Crawlee dataset to `jobs_export.csv`
-- `npm run archive` - archive old dataset shards
-- `npm run archive:preview` - dry-run archive
-- `npm run archive:status` - storage usage + archive inventory
-- `npm run upload` - upload pending archives to S3-compatible storage
-- `npm run cleanup` - delete old archives based on retention
-- `npm run cleanup:preview` - dry-run cleanup
-- `npm run maintenance` - archive -> upload -> cleanup
-- `npm run maintenance:dry` - dry-run full maintenance cycle
-
-### Tests
-
-- `npm test` - build + run all specs
-- `npm run test:verbose` - include stack traces
-- `npm run test:fast` - skip build, run specs directly from `dist/`
-- `npm run test:watch` - rerun tests on file changes
-
-## 🗂️ Output artifacts
-
-| Path | Purpose |
+| Command | Purpose |
 | --- | --- |
-| `log.txt` | Run log (truncated at startup, rotates when large) |
-| `storage/dedup-store.json` | Persistent dedup fingerprints |
-| `storage/metrics-snapshot.json` | Periodic metrics snapshot |
-| `storage/health-report.json` | Health status report |
-| `storage/datasets/` | Crawlee dataset storage |
-| `jobs_export.csv` | CSV export from dataset |
+| <code>npm run dev</code> | Watch and run the TypeScript entry point. |
+| <code>npm run build</code> | Compile the project into <code>dist/</code>. |
+| <code>npm run typecheck</code> | Type-check without emitting output. |
+| <code>npm test</code> | Build and run the root test suite. |
+| <code>npm run test:fast</code> | Run tests against the current build. |
+| <code>npm run test:live</code> | Run opt-in live tests; external services may be contacted. |
+| <code>npm run preflight</code> | Check a built installation and runtime prerequisites. |
+| <code>npm run docs:check</code> | Check capability docs against the source registry. |
+| <code>npm run deploy:check</code> | Check deployment assumptions and assets. |
 
-## 🧬 Database model (high-level)
+The fixture suite does not prove current behavior on live job sites. Database integration checks use a separate test database and require the explicit <code>CRAWL_JOB_TEST_DB=1</code> opt-in.
 
-The migration creates a `jobs` table with ingestion + dedup fields:
+The model selector has its own package checks:
 
-- Identity: `url`, `title`, `company`, `platform`, `platform_job_id`, `apply_url`
-- Content: `description`, `location`, `salary`, `job_type`, `experience`, `seniority`, `posted_date`
-- Crawl metadata: `source`, `source_tier`, `scraped_at`
-- Dedup key: `fingerprint` (`UNIQUE`)
+~~~bash
+npm --prefix model-select ci
+npm --prefix model-select run build
+npm --prefix model-select test
+~~~
 
-Indexes include source/platform/date lookups and a GIN FTS index over title + company.
+### Data and maintenance
 
-## 🔧 Key environment variables
+~~~bash
+npm run db:migrate
+npm run db:migrate:check
+npm run export
+npm run doctor
+npm run monitor:json
+~~~
 
-See `.env.example` for the full list. Start with:
+Preview archival and cleanup before applying maintenance:
 
-- `DATABASE_URL` or `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`
-- `SERPER_API_KEY`
-- `PROXY_URLS`, `PROXY_MIN_COUNT`, `PROXY_REFRESH_INTERVAL_MINUTES`
-- `MIN_JOBS_BEFORE_HEADLESS`, `HEADLESS_MAX_CONCURRENCY`
-- `ENABLE_INDEED`, `ENABLE_LINKEDIN`, `LINKEDIN_COOKIE`
-- `ENABLE_DOMAIN_RATE_LIMITING`
-- `DEDUP_RETENTION_DAYS`, `ARCHIVE_AFTER_DAYS`, `DELETE_AFTER_DAYS`
-- `ENABLE_ALERTS`, `ALERT_SLACK_WEBHOOK`, `ALERT_WEBHOOK_URL`, `ALERT_EMAIL`
+~~~bash
+npm run archive:preview
+npm run cleanup:preview
+npm run maintenance:dry
+~~~
 
-## 📈 Monitoring and alerts
+For deployment, scheduling, health probes, recovery, and alerts, follow the [operations runbook](docs/OPERATIONS.md).
 
-The crawler tracks:
+### Benchmarks
 
-- request success/failure
-- requests per minute
-- response-time average
-- rate-limit hits and proxy failures
-- memory usage and no-progress windows
+~~~bash
+npm run benchmark:small
+npm run benchmark:medium
+npm run benchmark:large
+~~~
 
-Health levels:
+Benchmarks use generated local inputs and measure implementation stages, not live-site throughput. See [performance methodology](docs/PERFORMANCE.md).
 
-- `healthy` ✅
-- `degraded` ⚠️
-- `critical` 🚨
+## Application tracking
 
-When alerts are enabled, notifications are sent using cooldown control via `ALERT_COOLDOWN_MIN`.
+The tracker uses Markdown as its canonical list and a local SQLite database as a query index. The default Markdown file is <code>data/applications.md</code>; set <code>CRAWL_JOB_TRACKER</code> to use another file. The default index path is derived from the Markdown filename and can be overridden with <code>CRAWL_JOB_TRACKER_DB</code>.
 
-## 🧩 Extend the crawler
+~~~bash
+npm run tracker:sync
+npm run tracker:query -- --status Applied --json
+npm run tracker:history -- --id 5
+npm run tracker:cadence -- --summary
+~~~
 
-### Add a new HTTP/API source
+The CLI also supports merge and deduplication, reconciliation, job evaluation, PDF and cover-letter generation, pattern analysis, ATS scanning, report-number reservation, and URL-liveness checks. See command help, such as <code>npm run tracker:evaluate:help</code> and <code>npm run tracker:pdf:help</code>.
 
-1. Add `src/sources/<name>.ts` returning `SourceResult`
-2. Wire it into `src/orchestrator.ts`
-3. Ensure required fields exist: `url`, `title`, `company`, `description`
-4. Run `npm test` + local crawl
+Treat tracker content, candidate profiles, and generated reports as personal data. Keep them in access-controlled locations.
 
-### Add a new headless source
+## Data, health, and operations
 
-1. Add selectors in `src/config/<site>.ts`
-2. Add extractor in `src/extractors/<site>.ts`
-3. Register handlers in `src/routes.ts`
-4. Seed URLs in `src/main.ts`
+| Artifact | What it contains |
+| --- | --- |
+| <code>storage/datasets/default/</code> | Crawlee dataset used by export and archive workflows. |
+| PostgreSQL <code>jobs</code> table | Durable job records and migration-managed indexes. |
+| <code>storage/dedup-store.json</code> | Persistent duplicate-detection state. |
+| <code>storage/metrics-snapshot.json</code> | Request, extraction, persistence, and stage metrics. |
+| <code>storage/health-report.json</code> | Latest health assessment: healthy, degraded, or critical. |
+| <code>storage/rate-limit-report.json</code> | Rate-limit and proxy diagnostics. |
+| <code>storage/last-ranking.json</code> | Recent ranking details for provider results. |
+| <code>log.txt</code> | Crawler run log. |
 
-## 🚢 Deployment assets
+Optional notifications support Slack, a generic webhook, and local email tooling. S3-compatible archive uploads are configurable. Runtime state, logs, database records, and reports are application data; define retention and backups before a long-running deployment.
 
-- `scripts/setup-server.sh` - full-machine bootstrap helper
-- `deploy/setup.sh` - one-time service setup helper
-- `deploy/deploy.sh` - update/rebuild/restart flow
-- `deploy/crawl-job.service` - systemd unit template (the only unit; it runs `node dist/main.js` as `crawl-job`)
-- `deploy/env.production` - environment template
+## Security boundaries
 
-> Before running deployment scripts, review usernames, paths, service names, and environment values.
+- **HTTP provider requests:** outbound URL and redirect checks validate destinations and resolved addresses.
+- **Browser requests:** routing and DNS checks do not pin every Chromium connection or cover every redirect. Use a dedicated browser environment with firewall or proxy rules that deny private, loopback, and link-local destinations.
+- **Credentials:** keep provider keys, cookies, database passwords, proxy credentials, and model configuration out of commits and logs.
+- **Database transport:** use <code>PGSSL=true</code> where supported. <code>PGSSL_INSECURE=true</code> disables certificate verification and should be limited to a trusted self-signed server.
+- **Model privacy:** review provider data handling and minimize prompt content. Full CV sharing is explicit opt-in for the evaluator.
+- **Access controls:** a block, challenge, or login wall is an access outcome. Do not use stored credentials or cookies without authorization.
 
-## 🛠️ Troubleshooting
+Read the [browser and deployment isolation guidance](docs/OPERATIONS.md#browser-and-deployment-isolation). Safe operation also depends on network policy, host configuration, credentials, and provider terms.
 
-- Install looks broken -> `npm run preflight` (Node version, dependencies, built commands; no network/DB)
-- DB check fails -> verify `DATABASE_URL` / PG vars, then run `npm run db:migrate:check`
-- Very low job count -> verify `SERPER_API_KEY`, inspect `storage/health-report.json`
-- Frequent 403/429 -> reduce concurrency, increase delays, use better proxies
-- LinkedIn returns 0 -> set `ENABLE_LINKEDIN=true` and valid `LINKEDIN_COOKIE`
-- Playwright fails -> reinstall with `npx playwright install --with-deps chromium`
+## Deployment
 
-## 🤝 Responsible usage
+The repository includes a non-root Docker image, Compose service, Linux setup and deploy scripts, systemd service and timer files, health probes, and rollback tooling.
 
-- Respect target site terms and robots policies where applicable
-- Keep request rates conservative
-- Avoid aggressive parallelism on protected domains
-- Never use personal accounts for automated scraping on risky platforms
+~~~bash
+docker build -t crawl-job .
+docker compose up --build
+~~~
 
-## 📄 License
+Before using Compose, configure <code>.env</code>, ensure PostgreSQL is reachable from inside the container, and make the mounted <code>storage/</code> and <code>logs/</code> directories writable by the container user. Chromium in Docker needs the Playwright seccomp profile appropriate to the installed browser; deployment details are in the [operations guide](docs/OPERATIONS.md).
 
-Package metadata declares `ISC` license.
+The crawler does not listen on a port. Docker and systemd use the project's health probe rather than an HTTP endpoint.
+
+## Project docs
+
+| Guide | Covers |
+| --- | --- |
+| [First run](docs/FIRST_RUN.md) | Clean-machine setup and first crawl. |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime components and persistence flow. |
+| [Configuration](docs/CONFIGURATION.md) | Environment variables, defaults, budgets, and profile policy. |
+| [Operations](docs/OPERATIONS.md) | Alerts, maintenance, deployment, isolation, and recovery. |
+| [Capabilities](docs/CAPABILITIES.md) | Implemented scope, verification evidence, and known limits. |
+| [Performance](docs/PERFORMANCE.md) | Measurement method and benchmark boundaries. |
+| [Runtime](docs/RUNTIME.md) | Node support and deployment runtime policy. |
+| [Model selector](model-select/README.md) | Provider setup and authentication. |
+
+## Repository map
+
+~~~text
+.
+|-- src/
+|   |-- sources/       Feed, search, and direct HTTP adapters
+|   |-- providers/     Dynamically loaded ATS and remote-feed plugins
+|   |-- extractors/    Portal-specific browser extraction
+|   |-- services/      Model-assisted extraction and evaluation
+|   |-- db/            PostgreSQL access and migrations
+|   +-- utils/         Ingestion, deduplication, operations, tracker tools
+|-- config/            Portal and candidate-profile templates
+|-- data/              Tracker data and local workflow files
+|-- templates/         Tracker and follow-up templates
+|-- model-select/      Interactive model/provider configuration
+|-- tests/             Root test runner and specifications
+|-- docs/              Architecture, operations, and capability guides
+|-- deploy/            Docker, systemd, deployment, and recovery assets
+|-- storage/           Local runtime state; created at runtime
+~~~
+
+## Responsible collection
+
+Use Crawl-Job only for sources you are authorized to access. Follow source terms, robots guidance, privacy requirements, and applicable law. Keep domain pacing conservative and stop when a source blocks or requests authentication.
+
+## License
+
+Crawl-Job is distributed under the [ISC License](LICENSE).
