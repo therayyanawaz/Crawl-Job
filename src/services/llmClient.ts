@@ -490,7 +490,7 @@ export async function executeChat(
     return text;
 }
 
-export interface HealthProbe { url: string; headers: Record<string, string>; }
+export interface HealthProbe { url: string; headers: Record<string, string>; method?: string; model?: string; }
 
 /** The health check asks the provider's own model endpoint, with its own auth. */
 export function describeHealthProbe(config: LLMProviderConfig): HealthProbe {
@@ -501,6 +501,11 @@ export function describeHealthProbe(config: LLMProviderConfig): HealthProbe {
     }
     if (config.transport === 'codex-responses') {
         return { url: `${base}/models?client_version=1.0.0`, headers: authHeaders(config) };
+    }
+    if (config.provider === 'zai') {
+        // Z.AI (api.z.ai/api/paas/v4) has no GET /models endpoint; a chat call
+        // is the only way to prove the key and model work.
+        return { url: `${base}/chat/completions`, headers: authHeaders(config), method: 'POST', model: config.modelName ?? '' };
     }
     return { url: `${base}${caps.modelsPath}`, headers: authHeaders(config) };
 }

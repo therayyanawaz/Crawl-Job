@@ -635,7 +635,9 @@ function buildConfig(fullModelId: string, envVars: Record<string, string>): LLMP
         // Only this provider's own variable — never another provider's key.
         const fromEnv = (process.env[providerEnvVar] ?? '').trim();
         const fromFile = (envVars[providerEnvVar] ?? '').trim();
-        apiKey = fromEnv || fromFile || null;
+        // Z.AI also publishes the key as ZAI_API_KEY (the setup writes GLM_API_KEY).
+        const alias = provider === 'zai' ? ((process.env.ZAI_API_KEY ?? '').trim() || (envVars.ZAI_API_KEY ?? '').trim()) : '';
+        apiKey = fromEnv || fromFile || alias || null;
         if (!apiKey && requiresApiKey) {
             warnings.push(`missing credential: set ${providerEnvVar}`);
         }
@@ -706,7 +708,7 @@ function getEnvVarName(provider: string): string {
         openai: 'OPENAI_API_KEY',
         'openai-codex': 'OPENAI_API_KEY',
         google: 'GEMINI_API_KEY',
-        zai: 'ZAI_API_KEY',
+        zai: 'GLM_API_KEY',
         moonshot: 'MOONSHOT_API_KEY',
         'kimi-coding': 'MOONSHOT_API_KEY',
         'kimi-coding-cn': 'KIMI_CN_API_KEY',

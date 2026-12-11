@@ -896,8 +896,9 @@ export async function checkLLMHealth(config: LLMProviderConfig = loadLLMConfig()
         }
 
         const res = await fetch(probe.url, {
-            method: 'GET',
+            method: probe.method ?? 'GET',
             headers: probe.headers,
+            body: probe.method === 'POST' ? JSON.stringify({ model: probe.model, messages: [{ role: 'user', content: 'hi' }], max_tokens: 1 }) : undefined,
             signal: AbortSignal.timeout(5000),
         });
 
