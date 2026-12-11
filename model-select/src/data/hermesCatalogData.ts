@@ -1242,42 +1242,42 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
     "name": "arcee",
     "aliases": [
       "arcee-ai",
-      "arceeai"
+      "arceeai",
     ],
     "env_vars": [
-      "ARCEEAI_API_KEY"
+      "ARCEEAI_API_KEY",
     ],
-    "base_url": "https://api.arcee.ai/api/v1"
+    "base_url": "https://api.arcee.ai/api/v1",
   },
   "azure-foundry": {
     "name": "azure-foundry",
     "aliases": [
       "azure",
       "azure-ai-foundry",
-      "azure-ai"
+      "azure-ai",
     ],
     "display_name": "Azure Foundry",
     "description": "Microsoft Foundry - OpenAI-compatible endpoint (user-supplied base URL)",
     "signup_url": "https://ai.azure.com/",
     "env_vars": [
       "AZURE_FOUNDRY_API_KEY",
-      "AZURE_FOUNDRY_BASE_URL"
+      "AZURE_FOUNDRY_BASE_URL",
     ],
     "base_url": "",
-    "auth_type": "api_key"
+    "auth_type": "api_key",
   },
   "gmi": {
     "name": "gmi",
     "aliases": [
       "gmi-cloud",
-      "gmicloud"
+      "gmicloud",
     ],
     "display_name": "GMI Cloud",
     "description": "GMI Cloud — multi-model direct API (slash-form model IDs)",
     "signup_url": "https://www.gmicloud.ai/",
     "env_vars": [
       "GMI_API_KEY",
-      "GMI_BASE_URL"
+      "GMI_BASE_URL",
     ],
     "base_url": "https://api.gmi-serving.com/v1",
     "auth_type": "api_key",
@@ -1289,53 +1289,53 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "google/gemini-3.1-flash-lite-preview",
       "anthropic/claude-sonnet-5",
       "anthropic/claude-sonnet-4.6",
-      "openai/gpt-5.4"
-    ]
+      "openai/gpt-5.4",
+    ],
   },
   "huggingface": {
     "name": "huggingface",
     "aliases": [
       "hf",
       "hugging-face",
-      "huggingface-hub"
-    ],
-    "env_vars": [
-      "HF_TOKEN"
+      "huggingface-hub",
     ],
     "display_name": "HuggingFace",
     "description": "HuggingFace Inference API",
     "signup_url": "https://huggingface.co/settings/tokens",
+    "env_vars": [
+      "HF_TOKEN",
+    ],
+    "base_url": "https://router.huggingface.co/v1",
     "fallback_models": [
       "Qwen/Qwen3.5-72B-Instruct",
-      "deepseek-ai/DeepSeek-V3.2"
+      "deepseek-ai/DeepSeek-V3.2",
     ],
-    "base_url": "https://router.huggingface.co/v1"
   },
   "kilocode": {
     "name": "kilocode",
     "aliases": [
       "kilo-code",
       "kilo",
-      "kilo-gateway"
+      "kilo-gateway",
     ],
     "env_vars": [
-      "KILOCODE_API_KEY"
+      "KILOCODE_API_KEY",
     ],
-    "base_url": "https://ai-gateway.kilo.ai/api/v1",
-    "default_aux_model": "google/gemini-3.6-flash"
+    "base_url": "https://api.kilo.ai/api/gateway",
+    "default_aux_model": "google/gemini-3.6-flash",
   },
   "novita": {
     "name": "novita",
     "aliases": [
       "novita-ai",
-      "novitaai"
+      "novitaai",
     ],
     "display_name": "NovitaAI",
     "description": "NovitaAI — AI-native cloud for builders and agents",
     "signup_url": "https://novita.ai/settings/key-management",
     "env_vars": [
       "NOVITA_API_KEY",
-      "NOVITA_BASE_URL"
+      "NOVITA_BASE_URL",
     ],
     "base_url": "https://api.novita.ai/openai/v1",
     "auth_type": "api_key",
@@ -1346,241 +1346,233 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "zai-org/glm-5",
       "deepseek/deepseek-v3-0324",
       "deepseek/deepseek-r1-0528",
-      "qwen/qwen3-235b-a22b-fp8"
-    ]
+      "qwen/qwen3-235b-a22b-fp8",
+    ],
   },
   "openai-codex": {
     "name": "openai-codex",
     "aliases": [
       "codex",
-      "openai_codex"
+      "openai_codex",
     ],
-    "api_mode": "codex_responses",
-    "env_vars": [],
     "base_url": "https://chatgpt.com/backend-api/codex",
-    "auth_type": "oauth_external"
+    "auth_type": "oauth_external",
+    "api_mode": "codex_responses",
   },
   "stepfun": {
     "name": "stepfun",
     "aliases": [
       "step",
-      "stepfun-coding-plan"
+      "stepfun-coding-plan",
     ],
-    "default_aux_model": "step-3.5-flash",
     "env_vars": [
-      "STEPFUN_API_KEY"
+      "STEPFUN_API_KEY",
     ],
-    "base_url": "https://api.stepfun.ai/step_plan/v1"
+    "base_url": "https://api.stepfun.ai/step_plan/v1",
+    "default_aux_model": "step-3.5-flash",
   },
   "xai": {
     "name": "xai",
     "aliases": [
       "grok",
       "x-ai",
-      "x.ai"
+      "x.ai",
     ],
-    "api_mode": "codex_responses",
     "env_vars": [
-      "XAI_API_KEY"
+      "XAI_API_KEY",
     ],
     "base_url": "https://api.x.ai/v1",
-    "auth_type": "api_key"
+    "auth_type": "api_key",
+    "api_mode": "codex_responses",
   },
   "xiaomi": {
     "name": "xiaomi",
     "aliases": [
       "mimo",
-      "xiaomi-mimo"
+      "xiaomi-mimo",
     ],
     "env_vars": [
-      "XIAOMI_API_KEY"
+      "XIAOMI_API_KEY",
     ],
     "base_url": "https://api.xiaomimimo.com/v1",
-    "supports_health_check": false,
     "supports_vision": true,
-    "supports_vision_tool_messages": false
+    "supports_vision_tool_messages": false,
   },
   "actual": {
     "name": "actual",
-    "display_name": "Actual Computer",
-    "description": "Actual Computer - hosted inference via api.actual.inc, or local ",
-    "signup_url": "https://actual.inc",
-    "auth_type": "api_key",
-    "api_mode": "chat_completions",
     "aliases": [
       "actual-computer",
       "actualcomputer",
-      "aci"
+      "aci",
     ],
+    "display_name": "Actual Computer",
+    "description": "Actual Computer - hosted inference via api.actual.inc, or local ",
+    "signup_url": "https://actual.inc",
     "env_vars": [
-      "ACTUAL_API_KEY"
+      "ACTUAL_API_KEY",
     ],
-    "base_url": "https://api.actual.inc/v1"
+    "base_url": "https://api.actual.inc/v1",
+    "auth_type": "api_key",
+    "api_mode": "chat_completions",
   },
   "ai-gateway": {
     "name": "ai-gateway",
-    "base_url": "https://ai-gateway.vercel.sh/v1",
-    "default_aux_model": "google/gemini-3-flash",
     "aliases": [
       "vercel",
       "vercel-ai-gateway",
       "ai_gateway",
-      "aigateway"
+      "aigateway",
     ],
     "env_vars": [
-      "AI_GATEWAY_API_KEY"
-    ]
+      "AI_GATEWAY_API_KEY",
+    ],
+    "base_url": "https://ai-gateway.vercel.sh/v1",
+    "default_aux_model": "google/gemini-3-flash",
   },
   "alibaba": {
     "name": "alibaba",
-    "display_name": "Alibaba Cloud DashScope (China)",
-    "description": "Alibaba Cloud DashScope, mainland-China endpoint",
-    "signup_url": "https://help.aliyun.com/zh/model-studio/",
-    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    "auth_type": "api_key",
     "aliases": [
       "dashscope",
       "alibaba-cloud",
       "qwen-dashscope",
-      "aliyun"
+      "aliyun",
     ],
+    "display_name": "Alibaba Cloud DashScope (China)",
+    "description": "Alibaba Cloud DashScope, mainland-China endpoint",
+    "signup_url": "https://help.aliyun.com/zh/model-studio/",
     "env_vars": [
-      "DASHSCOPE_API_KEY"
-    ]
+      "DASHSCOPE_API_KEY",
+    ],
+    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "auth_type": "api_key",
   },
   "alibaba-cn": {
     "name": "alibaba-cn",
+    "aliases": [
+      "dashscope-cn",
+      "alibaba-cloud-cn",
+    ],
     "display_name": "Alibaba Cloud DashScope (China)",
     "description": "Alibaba Cloud DashScope, mainland-China endpoint",
     "signup_url": "https://help.aliyun.com/zh/model-studio/",
+    "env_vars": [
+      "DASHSCOPE_API_KEY",
+      "DASHSCOPE_CN_BASE_URL",
+    ],
     "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "auth_type": "api_key",
-    "aliases": [
-      "dashscope",
-      "alibaba-cloud",
-      "qwen-dashscope",
-      "aliyun"
-    ],
-    "env_vars": [
-      "DASHSCOPE_API_KEY"
-    ]
   },
   "alibaba-token-plan": {
     "name": "alibaba-token-plan",
+    "aliases": [
+      "dashscope-token-plan",
+    ],
     "display_name": "Alibaba Cloud DashScope (China)",
     "description": "Alibaba Cloud DashScope, mainland-China endpoint",
     "signup_url": "https://help.aliyun.com/zh/model-studio/",
-    "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-    "auth_type": "api_key",
-    "aliases": [
-      "dashscope",
-      "alibaba-cloud",
-      "qwen-dashscope",
-      "aliyun"
-    ],
     "env_vars": [
-      "DASHSCOPE_API_KEY"
-    ]
+      "ALIBABA_TOKEN_PLAN_API_KEY",
+      "ALIBABA_TOKEN_PLAN_BASE_URL",
+    ],
+    "base_url": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+    "auth_type": "api_key",
   },
   "alibaba-token-plan-cn": {
     "name": "alibaba-token-plan-cn",
+    "aliases": [
+      "dashscope-token-plan-cn",
+    ],
     "display_name": "Alibaba Cloud DashScope (China)",
     "description": "Alibaba Cloud DashScope, mainland-China endpoint",
     "signup_url": "https://help.aliyun.com/zh/model-studio/",
-    "base_url": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-    "auth_type": "api_key",
-    "aliases": [
-      "dashscope",
-      "alibaba-cloud",
-      "qwen-dashscope",
-      "aliyun"
-    ],
     "env_vars": [
       "ALIBABA_TOKEN_PLAN_CN_API_KEY",
       "ALIBABA_TOKEN_PLAN_API_KEY",
-      "ALIBABA_TOKEN_PLAN_CN_BASE_URL"
-    ]
+      "ALIBABA_TOKEN_PLAN_CN_BASE_URL",
+    ],
+    "base_url": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "auth_type": "api_key",
   },
   "alibaba-coding-plan": {
     "name": "alibaba-coding-plan",
-    "display_name": "Alibaba Cloud (Coding Plan)",
-    "description": "Alibaba Cloud Coding Plan (Dedicated coding tier)",
-    "signup_url": "https://help.aliyun.com/zh/model-studio/",
-    "base_url": "https://coding-intl.dashscope.aliyuncs.com/v1",
-    "auth_type": "api_key",
     "aliases": [
       "alibaba_coding",
       "alibaba-coding",
-      "dashscope-coding"
+      "dashscope-coding",
     ],
+    "display_name": "Alibaba Cloud (Coding Plan)",
+    "description": "Alibaba Cloud Coding Plan (Dedicated coding tier)",
+    "signup_url": "https://help.aliyun.com/zh/model-studio/",
     "env_vars": [
       "ALIBABA_CODING_PLAN_API_KEY",
       "DASHSCOPE_API_KEY",
-      "ALIBABA_CODING_PLAN_BASE_URL"
-    ]
+      "ALIBABA_CODING_PLAN_BASE_URL",
+    ],
+    "base_url": "https://coding-intl.dashscope.aliyuncs.com/v1",
+    "auth_type": "api_key",
   },
   "alibaba-coding-plan-cn": {
     "name": "alibaba-coding-plan-cn",
+    "aliases": [
+      "alibaba-coding-cn",
+      "dashscope-coding-cn",
+    ],
     "display_name": "Alibaba Cloud (Coding Plan)",
     "description": "Alibaba Cloud Coding Plan (Dedicated coding tier)",
     "signup_url": "https://help.aliyun.com/zh/model-studio/",
-    "base_url": "https://coding.dashscope.aliyuncs.com/v1",
-    "auth_type": "api_key",
-    "aliases": [
-      "alibaba_coding",
-      "alibaba-coding",
-      "dashscope-coding"
-    ],
     "env_vars": [
+      "ALIBABA_CODING_PLAN_CN_API_KEY",
       "ALIBABA_CODING_PLAN_API_KEY",
       "DASHSCOPE_API_KEY",
-      "ALIBABA_CODING_PLAN_BASE_URL"
-    ]
+      "ALIBABA_CODING_PLAN_CN_BASE_URL",
+    ],
+    "base_url": "https://coding.dashscope.aliyuncs.com/v1",
+    "auth_type": "api_key",
   },
   "anthropic": {
     "name": "anthropic",
-    "base_url": "https://api.anthropic.com",
-    "auth_type": "api_key",
-    "api_mode": "anthropic_messages",
-    "default_aux_model": "claude-haiku-4-5-20251001",
     "aliases": [
       "claude",
       "claude-oauth",
-      "claude-code"
+      "claude-code",
     ],
     "env_vars": [
       "ANTHROPIC_API_KEY",
       "ANTHROPIC_TOKEN",
-      "CLAUDE_CODE_OAUTH_TOKEN"
-    ]
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    ],
+    "base_url": "https://api.anthropic.com",
+    "auth_type": "api_key",
+    "api_mode": "anthropic_messages",
+    "default_aux_model": "claude-haiku-4-5-20251001",
   },
   "bedrock": {
     "name": "bedrock",
-    "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com",
-    "auth_type": "aws_sdk",
-    "api_mode": "bedrock_converse",
     "aliases": [
       "aws",
       "aws-bedrock",
       "amazon-bedrock",
-      "amazon"
+      "amazon",
     ],
-    "env_vars": []
+    "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com",
+    "auth_type": "aws_sdk",
+    "api_mode": "bedrock_converse",
   },
   "commandcode": {
     "name": "commandcode",
+    "aliases": [
+      "commandcode-chat",
+    ],
     "display_name": "CommandCode",
     "description": "CommandCode — 20+ models via OpenAI-compatible API",
     "signup_url": "https://commandcode.ai/",
-    "api_mode": "chat_completions",
-    "default_aux_model": "deepseek/deepseek-v4-flash",
-    "aliases": [
-      "commandcode-chat"
-    ],
     "env_vars": [
       "COMMANDCODE_API_KEY",
-      "COMMANDCODE_BASE_URL"
+      "COMMANDCODE_BASE_URL",
     ],
+    "base_url": "https://api.commandcode.ai/provider/v1",
+    "api_mode": "chat_completions",
+    "default_aux_model": "deepseek/deepseek-v4-flash",
     "fallback_models": [
       "deepseek/deepseek-v4-pro",
       "deepseek/deepseek-v4-flash",
@@ -1592,24 +1584,24 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "stepfun/Step-3.5-Flash",
       "xiaomi/mimo-v2.5-pro",
       "google/gemini-3.5-flash",
-      "gpt-5.5"
+      "gpt-5.5",
     ],
-    "base_url": "https://api.commandcode.ai/provider/v1"
   },
   "commandcode-anthropic": {
     "name": "commandcode-anthropic",
+    "aliases": [
+      "commandcode-claude",
+    ],
     "display_name": "CommandCode",
     "description": "CommandCode — 20+ models via OpenAI-compatible API",
     "signup_url": "https://commandcode.ai/",
-    "api_mode": "anthropic_messages",
-    "default_aux_model": "deepseek/deepseek-v4-flash",
-    "aliases": [
-      "commandcode-chat"
-    ],
     "env_vars": [
       "COMMANDCODE_API_KEY",
-      "COMMANDCODE_BASE_URL"
+      "COMMANDCODE_ANTHROPIC_BASE_URL",
     ],
+    "base_url": "https://api.commandcode.ai/provider/v1",
+    "api_mode": "anthropic_messages",
+    "default_aux_model": "deepseek/deepseek-v4-flash",
     "fallback_models": [
       "deepseek/deepseek-v4-pro",
       "deepseek/deepseek-v4-flash",
@@ -1621,9 +1613,8 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "stepfun/Step-3.5-Flash",
       "xiaomi/mimo-v2.5-pro",
       "google/gemini-3.5-flash",
-      "gpt-5.5"
+      "gpt-5.5",
     ],
-    "base_url": "https://api.commandcode.ai/provider/v1"
   },
   "custom": {
     "name": "custom",
@@ -1633,172 +1624,175 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "vllm",
       "llamacpp",
       "llama.cpp",
-      "llama-cpp"
+      "llama-cpp",
     ],
-    "env_vars": []
+    "base_url": "",
   },
   "deepinfra": {
     "name": "deepinfra",
+    "aliases": [
+      "deep-infra",
+      "deepinfra-ai",
+    ],
     "display_name": "DeepInfra",
     "description": "DeepInfra — 100+ open models, pay-per-use",
     "signup_url": "https://deepinfra.com/dash/api_keys",
+    "env_vars": [
+      "DEEPINFRA_API_KEY",
+      "DEEPINFRA_BASE_URL",
+    ],
     "base_url": "https://api.deepinfra.com/v1/openai",
     "auth_type": "api_key",
     "default_aux_model": "deepseek-ai/DeepSeek-V4-Flash",
-    "aliases": [
-      "deep-infra",
-      "deepinfra-ai"
-    ],
-    "env_vars": [
-      "DEEPINFRA_API_KEY",
-      "DEEPINFRA_BASE_URL"
-    ],
-    "fallback_models": []
   },
   "deepseek": {
     "name": "deepseek",
+    "aliases": [
+      "deepseek-chat",
+      "deep-seek",
+    ],
     "display_name": "DeepSeek",
     "description": "DeepSeek — native DeepSeek API",
     "signup_url": "https://platform.deepseek.com/",
+    "env_vars": [
+      "DEEPSEEK_API_KEY",
+    ],
     "base_url": "https://api.deepseek.com/v1",
     "default_aux_model": "deepseek-flash",
-    "aliases": [
-      "deepseek-chat",
-      "deep-seek"
-    ],
-    "env_vars": [
-      "DEEPSEEK_API_KEY"
-    ],
     "fallback_models": [
       "deepseek-v4-pro",
-      "deepseek-flash"
-    ]
+      "deepseek-flash",
+    ],
   },
   "fireworks": {
     "name": "fireworks",
+    "aliases": [
+      "fireworks-ai",
+      "fw",
+    ],
     "display_name": "Fireworks AI",
     "description": "Fireworks AI — OpenAI-compatible direct model API",
     "signup_url": "https://app.fireworks.ai/settings/users/api-keys",
+    "env_vars": [
+      "FIREWORKS_API_KEY",
+    ],
     "base_url": "https://api.fireworks.ai/inference/v1",
     "auth_type": "api_key",
     "default_aux_model": "accounts/fireworks/models/glm-5p2",
-    "aliases": [
-      "fireworks-ai",
-      "fw"
-    ],
-    "env_vars": [
-      "FIREWORKS_API_KEY"
-    ],
     "fallback_models": [
       "accounts/fireworks/models/kimi-k2p6",
       "accounts/fireworks/models/glm-5p2",
-      "accounts/fireworks/models/kimi-k2p7-code"
-    ]
+      "accounts/fireworks/models/kimi-k2p7-code",
+    ],
   },
   "lmstudio": {
     "name": "lmstudio",
     "display_name": "LM Studio",
     "env_vars": [
       "LM_API_KEY",
-      "LM_BASE_URL"
+      "LM_BASE_URL",
     ],
-    "base_url": "http://localhost:1234/v1"
+    "base_url": "",
   },
   "meta-ai": {
     "name": "meta-ai",
-    "display_name": "Meta Model API",
-    "description": "Meta Muse Spark family (Meta Superintelligence Labs)",
-    "signup_url": "https://developer.meta.com/ai/",
-    "auth_type": "api_key",
-    "api_mode": "codex_responses",
-    "default_aux_model": "muse-spark-1.2-contributor",
     "aliases": [
       "meta",
       "muse",
       "muse-spark",
       "model-api",
-      "msl"
+      "msl",
     ],
+    "display_name": "Meta Model API",
+    "description": "Meta Muse Spark family (Meta Superintelligence Labs)",
+    "signup_url": "https://developer.meta.com/ai/",
     "env_vars": [
       "MODEL_API_KEY",
       "META_API_KEY",
       "META_MODEL_API_KEY",
-      "META_BASE_URL"
+      "META_BASE_URL",
     ],
+    "base_url": "https://api.meta.ai/v1",
+    "auth_type": "api_key",
+    "api_mode": "codex_responses",
+    "default_aux_model": "muse-spark-1.2-contributor",
     "fallback_models": [
-      "muse-spark-1.2"
+      "muse-spark-1.2",
     ],
-    "base_url": "https://api.meta.ai/v1"
   },
   "minimax": {
     "name": "minimax",
+    "aliases": [
+      "mini-max",
+    ],
     "display_name": "MiniMax (OAuth)",
     "description": "MiniMax via OAuth browser flow — no API key required",
     "signup_url": "https://api.minimax.io/",
+    "env_vars": [
+      "MINIMAX_API_KEY",
+    ],
     "base_url": "https://api.minimax.io/anthropic",
     "auth_type": "api_key",
     "api_mode": "anthropic_messages",
     "default_aux_model": "MiniMax-M3",
-    "aliases": [
-      "mini-max"
-    ],
-    "env_vars": [
-      "MINIMAX_API_KEY"
-    ]
   },
   "minimax-cn": {
     "name": "minimax-cn",
+    "aliases": [
+      "minimax-china",
+      "minimax_cn",
+    ],
     "display_name": "MiniMax (OAuth)",
     "description": "MiniMax via OAuth browser flow — no API key required",
     "signup_url": "https://api.minimax.io/",
+    "env_vars": [
+      "MINIMAX_CN_API_KEY",
+    ],
     "base_url": "https://api.minimaxi.com/anthropic",
     "auth_type": "api_key",
     "api_mode": "anthropic_messages",
     "default_aux_model": "MiniMax-M3",
-    "aliases": [
-      "mini-max"
-    ],
-    "env_vars": [
-      "MINIMAX_CN_API_KEY"
-    ]
   },
   "minimax-oauth": {
     "name": "minimax-oauth",
+    "aliases": [
+      "minimax_oauth",
+      "minimax-portal",
+      "minimax-global",
+      "minimax-oauth-io",
+    ],
     "display_name": "MiniMax (OAuth)",
     "description": "MiniMax via OAuth browser flow — no API key required",
     "signup_url": "https://api.minimax.io/",
+    "env_vars": [
+      "MINIMAX_API_KEY",
+    ],
     "base_url": "https://api.minimax.io/anthropic",
-    "auth_type": "api_key",
+    "auth_type": "oauth_external",
     "api_mode": "anthropic_messages",
     "default_aux_model": "MiniMax-M3",
-    "aliases": [
-      "mini-max"
-    ],
-    "env_vars": [
-      "MINIMAX_API_KEY"
-    ]
   },
   "nebius-token-factory": {
     "name": "nebius-token-factory",
-    "display_name": "Nebius Token Factory",
-    "description": "Nebius Token Factory — OpenAI-compatible inference",
-    "signup_url": "https://tokenfactory.nebius.com/",
-    "base_url": "https://api.tokenfactory.nebius.com/v1",
-    "models_url": "https://api.tokenfactory.nebius.com/v1/models?verbose=true",
-    "auth_type": "api_key",
-    "default_aux_model": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B",
     "aliases": [
       "nebius",
       "nebius-tokenfactory",
       "nebius-tf",
       "token-factory",
-      "tokenfactory"
+      "tokenfactory",
     ],
+    "display_name": "Nebius Token Factory",
+    "description": "Nebius Token Factory — OpenAI-compatible inference",
+    "signup_url": "https://tokenfactory.nebius.com/",
     "env_vars": [
       "NEBIUS_API_KEY",
       "NEBIUS_TOKEN_FACTORY_API_KEY",
-      "NEBIUS_BASE_URL"
+      "NEBIUS_BASE_URL",
     ],
+    "base_url": "https://api.tokenfactory.nebius.com/v1",
+    "models_url": "https://api.tokenfactory.nebius.com/v1/models?verbose=true",
+    "auth_type": "api_key",
+    "default_aux_model": "nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B",
     "fallback_models": [
       "Qwen/Qwen3.5-397B-A17B-fast",
       "deepseek-ai/DeepSeek-V4-Pro",
@@ -1808,222 +1802,220 @@ export const HERMES_PROFILES: Record<string, HermesProviderProfile> = {
       "deepseek-ai/DeepSeek-V3.2-fast",
       "NousResearch/Hermes-4-70B",
       "openai/gpt-oss-120b-fast",
-      "meta-llama/Llama-3.3-70B-Instruct"
-    ]
+      "meta-llama/Llama-3.3-70B-Instruct",
+    ],
   },
   "nvidia": {
     "name": "nvidia",
-    "display_name": "NVIDIA NIM",
-    "description": "NVIDIA NIM — accelerated inference",
-    "signup_url": "https://build.nvidia.com/",
-    "base_url": "https://integrate.api.nvidia.com/v1",
     "aliases": [
       "nvidia-nim",
       "nim",
       "build-nvidia",
-      "nemotron"
+      "nemotron",
     ],
+    "display_name": "NVIDIA NIM",
+    "description": "NVIDIA NIM — accelerated inference",
+    "signup_url": "https://build.nvidia.com/",
     "env_vars": [
-      "NVIDIA_API_KEY"
+      "NVIDIA_API_KEY",
     ],
+    "base_url": "https://integrate.api.nvidia.com/v1",
     "fallback_models": [
       "nvidia/llama-3.1-nemotron-70b-instruct",
-      "nvidia/llama-3.3-70b-instruct"
-    ]
+      "nvidia/llama-3.3-70b-instruct",
+    ],
   },
   "ollama-cloud": {
     "name": "ollama-cloud",
-    "base_url": "https://ollama.com/v1",
-    "default_aux_model": "nemotron-3-nano:30b",
     "aliases": [
-      "ollama_cloud"
+      "ollama_cloud",
     ],
     "env_vars": [
-      "OLLAMA_API_KEY"
-    ]
+      "OLLAMA_API_KEY",
+    ],
+    "base_url": "https://ollama.com/v1",
+    "default_aux_model": "nemotron-3-nano:30b",
   },
   "opencode-zen": {
     "name": "opencode-zen",
-    "base_url": "https://opencode.ai/zen/v1",
-    "default_aux_model": "gemini-3-flash",
     "aliases": [
       "opencode",
       "opencode_zen",
-      "zen"
+      "zen",
     ],
     "env_vars": [
-      "OPENCODE_ZEN_API_KEY"
-    ]
+      "OPENCODE_ZEN_API_KEY",
+    ],
+    "base_url": "https://opencode.ai/zen/v1",
+    "default_aux_model": "gemini-3-flash",
   },
   "opencode-go": {
     "name": "opencode-go",
-    "base_url": "https://opencode.ai/zen/v1",
-    "default_aux_model": "gemini-3-flash",
     "aliases": [
-      "opencode",
-      "opencode_zen",
-      "zen"
+      "opencode_go",
+      "go",
+      "opencode-go-sub",
     ],
     "env_vars": [
-      "OPENCODE_GO_API_KEY"
-    ]
+      "OPENCODE_GO_API_KEY",
+    ],
+    "base_url": "https://opencode.ai/zen/go/v1",
+    "default_aux_model": "gemini-3-flash",
   },
   "openrouter": {
     "name": "openrouter",
+    "aliases": [
+      "or",
+    ],
     "display_name": "OpenRouter",
     "description": "OpenRouter — unified API for 200+ models",
     "signup_url": "https://openrouter.ai/keys",
+    "env_vars": [
+      "OPENROUTER_API_KEY",
+    ],
     "base_url": "https://openrouter.ai/api/v1",
     "models_url": "https://openrouter.ai/api/v1/models",
-    "aliases": [
-      "or"
-    ],
-    "env_vars": [
-      "OPENROUTER_API_KEY"
-    ],
     "fallback_models": [
       "anthropic/claude-sonnet-4.6",
       "openai/gpt-5.4",
       "deepseek/deepseek-chat",
       "google/gemini-3.8-flash",
       "google/gemini-3.7-flash",
-      "qwen/qwen3-plus"
-    ]
+      "qwen/qwen3-plus",
+    ],
   },
   "qwen-oauth": {
     "name": "qwen-oauth",
-    "base_url": "https://portal.qwen.ai/v1",
-    "auth_type": "oauth_external",
     "aliases": [
       "qwen",
       "qwen-portal",
-      "qwen-cli"
+      "qwen-cli",
     ],
     "env_vars": [
-      "QWEN_API_KEY"
-    ]
+      "QWEN_API_KEY",
+    ],
+    "base_url": "https://portal.qwen.ai/v1",
+    "auth_type": "oauth_external",
   },
   "router": {
     "name": "router",
-    "display_name": "Ramp Router",
-    "description": "Ramp Router (router.com) — routes each request to the cheapest model that clears your quality bar",
-    "signup_url": "https://app.router.com/keys",
-    "auth_type": "api_key",
-    "api_mode": "codex_responses",
-    "default_aux_model": "gpt-5.4-mini",
     "aliases": [
       "ramp-router",
       "ramp",
-      "router.com"
+      "router.com",
     ],
+    "display_name": "Ramp Router",
+    "description": "Ramp Router (router.com) — routes each request to the cheapest model that clears your quality bar",
+    "signup_url": "https://app.router.com/keys",
     "env_vars": [
       "RAMP_ROUTER_API_KEY",
       "ROUTER_API_KEY",
-      "RAMP_ROUTER_BASE_URL"
+      "RAMP_ROUTER_BASE_URL",
     ],
-    "fallback_models": [],
-    "base_url": "https://api.router.com/v1"
+    "base_url": "https://api.router.com/v1",
+    "auth_type": "api_key",
+    "api_mode": "codex_responses",
+    "default_aux_model": "gpt-5.4-mini",
   },
   "tencent-tokenhub": {
     "name": "tencent-tokenhub",
     "display_name": "Tencent TokenHub",
     "env_vars": [
       "TOKENHUB_API_KEY",
-      "TOKENHUB_BASE_URL"
+      "TOKENHUB_BASE_URL",
     ],
-    "base_url": "https://tokenhub.tencentmaas.com/v1"
+    "base_url": "https://tokenhub.tencentmaas.com/v1",
   },
   "upstage": {
     "name": "upstage",
+    "aliases": [
+      "solar",
+    ],
     "display_name": "Upstage Solar",
     "description": "Upstage (Solar API)",
     "signup_url": "https://console.upstage.ai/api-keys",
-    "base_url": "https://api.upstage.ai/v1",
-    "auth_type": "api_key",
-    "aliases": [
-      "solar"
-    ],
     "env_vars": [
       "UPSTAGE_API_KEY",
-      "UPSTAGE_BASE_URL"
+      "UPSTAGE_BASE_URL",
     ],
+    "base_url": "https://api.upstage.ai/v1",
+    "auth_type": "api_key",
     "fallback_models": [
-      "solar-pro3"
-    ]
+      "solar-pro3",
+    ],
   },
   "vertex": {
     "name": "vertex",
-    "base_url": "https://aiplatform.googleapis.com",
-    "auth_type": "vertex",
-    "api_mode": "chat_completions",
-    "default_aux_model": "google/gemini-3.6-flash",
     "aliases": [
       "google-vertex",
       "vertex-ai",
       "gcp-vertex",
-      "vertexai"
+      "vertexai",
     ],
-    "env_vars": []
+    "base_url": "https://aiplatform.googleapis.com",
+    "auth_type": "vertex",
+    "api_mode": "chat_completions",
+    "default_aux_model": "google/gemini-3.6-flash",
   },
   "zai": {
     "name": "zai",
-    "display_name": "Z.AI (GLM)",
-    "description": "Z.AI / GLM — Zhipu AI models",
-    "signup_url": "https://z.ai/",
-    "base_url": "https://api.z.ai/api/paas/v4",
-    "default_aux_model": "glm-4.5-flash",
     "aliases": [
       "glm",
       "z-ai",
       "z.ai",
-      "zhipu"
+      "zhipu",
     ],
+    "display_name": "Z.AI (GLM)",
+    "description": "Z.AI / GLM — Zhipu AI models",
+    "signup_url": "https://z.ai/",
     "env_vars": [
       "GLM_API_KEY",
       "ZAI_API_KEY",
-      "Z_AI_API_KEY"
+      "Z_AI_API_KEY",
     ],
+    "base_url": "https://api.z.ai/api/paas/v4",
+    "default_aux_model": "glm-4.5-flash",
     "fallback_models": [
       "glm-5.2",
       "glm-5",
-      "glm-4-9b"
-    ]
+      "glm-4-9b",
+    ],
   },
   "kimi-coding": {
     "name": "kimi-coding",
-    "env_vars": [
-      "KIMI_API_KEY",
-      "KIMI_CODING_API_KEY"
-    ],
-    "base_url": "https://api.moonshot.ai/v1",
     "aliases": [
       "kimi",
       "moonshot",
-      "kimi-for-coding"
-    ]
+      "kimi-for-coding",
+    ],
+    "env_vars": [
+      "KIMI_API_KEY",
+      "KIMI_CODING_API_KEY",
+    ],
+    "base_url": "https://api.moonshot.ai/v1",
   },
   "kimi-coding-cn": {
     "name": "kimi-coding-cn",
-    "env_vars": [
-      "KIMI_CN_API_KEY"
-    ],
-    "base_url": "https://api.moonshot.cn/v1",
     "aliases": [
       "kimi-cn",
-      "moonshot-cn"
-    ]
+      "moonshot-cn",
+    ],
+    "env_vars": [
+      "KIMI_CN_API_KEY",
+    ],
+    "base_url": "https://api.moonshot.cn/v1",
   },
   "tencent-tokenplan": {
     "name": "tencent-tokenplan",
+    "aliases": [
+      "tokenplan",
+    ],
     "display_name": "Tencent TokenPlan",
     "env_vars": [
-      "TENCENT_TOKENPLAN_API_KEY"
+      "TENCENT_TOKENPLAN_API_KEY",
     ],
-    "base_url": "https://api.lkeap.cloud.tencent.com/v1",
-    "api_mode": "anthropic_messages",
+    "base_url": "https://api.lkeap.cloud.tencent.com/plan/anthropic",
     "auth_type": "api_key",
-    "aliases": [
-      "tokenplan"
-    ]
-  }
+    "api_mode": "anthropic_messages",
+  },
 };
