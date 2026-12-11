@@ -8,12 +8,16 @@ async function withCache(fn) {
     const path = await import('node:path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crawljob-cache-'));
     const previous = process.cwd();
+    const previousStorage = process.env.CRAWLEE_STORAGE_DIR;
+    process.env.CRAWLEE_STORAGE_DIR = path.join(dir, 'storage');
     process.chdir(dir);
     try {
         const mod = await import('../dist/utils/llmCache.js?v=' + Date.now() + Math.random());
         return await fn(mod, fs, path, dir);
     } finally {
         process.chdir(previous);
+        if (previousStorage === undefined) delete process.env.CRAWLEE_STORAGE_DIR;
+        else process.env.CRAWLEE_STORAGE_DIR = previousStorage;
         fs.rmSync(dir, { recursive: true, force: true });
     }
 }

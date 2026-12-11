@@ -36,10 +36,25 @@ PROJECT_DIR="/opt/crawl-job"
 SERVICE_USER="crawl-job"
 SERVICE_GROUP="crawl-job"
 NODE_VERSION="$(cat "${PROJECT_DIR}/.nvmrc" 2>/dev/null || echo "v22.23.1")"
-SERVICE_UNIT_SRC="${PROJECT_DIR}/deploy/crawl-job.service"
+[[ "$NODE_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid .nvmrc version" >&2; exit 1; }
+SERVICE_UNIT_SRC="${CRAWL_JOB_TRUSTED_UNIT:-${PROJECT_DIR}/deploy/crawl-job.service}"
 SERVICE_UNIT_DEST="/etc/systemd/system/crawl-job.service"
 ENV_DIR="/etc/crawl-job"
 ENV_FILE="${ENV_DIR}/env"
+
+# Read only from a root-owned path before handing the checkout to the service user.
+TRUSTED_UNIT="$(realpath -e -- "$SERVICE_UNIT_SRC")"
+CHECK_PATH="$TRUSTED_UNIT"
+while :; do
+    IFS=" " read -r OWNER MODE < <(stat -Lc "%u %a" -- "$CHECK_PATH")
+    if [[ "$OWNER" != 0 ]] || (( (8#$MODE & 8#022) != 0 )); then
+        echo "ERROR: Systemd unit and its parent directories must be root-owned and not group/world writable: $CHECK_PATH" >&2
+        exit 1
+    fi
+    [[ "$CHECK_PATH" == / ]] && break
+    CHECK_PATH="$(dirname -- "$CHECK_PATH")"
+done
+UNIT_CONTENT="$(cat -- "$TRUSTED_UNIT")"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo " Crawl-Job — Production Server Setup"
@@ -149,6 +164,7 @@ NODE_EXACT_VERSION=$(sudo -u "$SERVICE_USER" bash -l -c "
     node --version
 " 2>/dev/null | tr -d 'v\r\n')
 
+[[ "$NODE_EXACT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid Node version" >&2; exit 1; }
 NODE_BIN="/home/${SERVICE_USER}/.nvm/versions/node/v${NODE_EXACT_VERSION}/bin"
 echo "✓ Node bin path: $NODE_BIN"
 
@@ -165,7 +181,7 @@ sudo -u "$SERVICE_USER" bash -l -c "
     nvm use default --silent
 
     cd ${PROJECT_DIR}
-    npm ci --omit=dev
+    npm ci --include=dev --ignore-scripts
     echo '✓ npm dependencies installed.'
 
     # Install Playwright's bundled Chromium for the service user
@@ -185,7 +201,7 @@ sudo -u "$SERVICE_USER" bash -l -c "
     source \"\$NVM_DIR/nvm.sh\"
     nvm use default --silent
     cd ${PROJECT_DIR}
-    npx tsc --noEmit && npx tsc
+    npm exec --offline -- tsc --noEmit && npm exec --offline -- tsc
     echo '✓ Compiled to dist/'
 "
 
@@ -199,8 +215,8 @@ mkdir -p "$ENV_DIR"
 
 if [[ ! -f "$ENV_FILE" ]]; then
     # Copy the production template — operator must fill in secrets afterwards
-    cp "${PROJECT_DIR}/deploy/env.production" "$ENV_FILE"
-    echo "✓ Created $ENV_FILE from template."
+    install -m 0640 -o root -g "$SERVICE_GROUP" /dev/null "$ENV_FILE"
+    echo "✓ Created $ENV_FILE for operator configuration."
     echo "  ⚠  EDIT THIS FILE NOW to add your proxy URLs and alert webhooks."
 else
     echo "  $ENV_FILE already exists — not overwriting. Review manually."
@@ -219,7 +235,7 @@ echo "── Step 7: systemd unit"
 
 # Patch the service file with the exact Node version discovered above
 sed "s|/home/crawl-job/.nvm/versions/node/v22.23.1/bin|${NODE_BIN}|g" \
-    "$SERVICE_UNIT_SRC" > "$SERVICE_UNIT_DEST"
+    <<< "$UNIT_CONTENT" > "$SERVICE_UNIT_DEST"
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_USER.service" 2>/dev/null || \
@@ -247,6 +263,10 @@ fi
 echo ""
 echo "── Step 8: Starting service"
 
+if [[ ! -s "$ENV_FILE" ]]; then
+    echo "Configure $ENV_FILE, then run sudo systemctl start crawl-job."
+    exit 0
+fi
 systemctl start crawl-job
 sleep 8
 STATUS=$(systemctl is-active crawl-job 2>/dev/null || echo "unknown")

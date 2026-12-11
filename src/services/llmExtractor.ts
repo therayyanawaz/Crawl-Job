@@ -503,7 +503,7 @@ function parseStreamingExtraction(raw: string, pageUrl: string, sourceName: stri
         else {
             const key = Object.keys(obj).find((k) => Array.isArray(obj[k]));
             if (key) parsed = obj[key];
-            else return [sanitizeJobRecord(obj as Partial<OllamaJobRecord>, pageUrl, sourceName)];
+            else parsed = [obj];
         }
     }
     if (!Array.isArray(parsed)) return null;
@@ -631,6 +631,7 @@ async function _extractWithConfig(
         provider: activeConfig.provider,
         modelId: activeConfig.modelId,
         promptVersion: EXTRACTION_PROMPT_VERSION,
+        source: JSON.stringify([sourceName, pageUrl]),
     };
     const cached = getCachedResult(html, cacheScope);
     if (cached.hit && cached.entry) {
@@ -675,11 +676,8 @@ async function _extractWithConfig(
         }, activeConfig.provider === 'ollama' || activeConfig.provider === 'lmstudio' ? 1 : 3);
 
         if (!res.ok) {
-            let detail = '';
-            try {
-                detail = (await res.clone().text().catch(() => '')).slice(0, 200);
-            } catch { detail = ''; }
-            throw new Error(`LLM error: ${res.status} ${res.statusText}${detail ? ` — ${detail}` : ''}`);
+            await res.body?.cancel().catch(() => {});
+            throw new Error('LLM returned HTTP ' + res.status);
         }
 
         const streaming = activeConfig.transport === 'responses' || activeConfig.transport === 'codex-responses';
@@ -691,7 +689,7 @@ async function _extractWithConfig(
                 setCachedResult(html, groundedStreaming.accepted, cacheScope);
                 return groundedStreaming.accepted;
             }
-            throw new Error(`Failed to parse JSON from ${sourceName}: ${raw.slice(0, 200)}`);
+            throw new Error(`Failed to parse JSON from ${sourceName}`);
         }
 
         const data = await res.json() as unknown;
@@ -709,7 +707,7 @@ async function _extractWithConfig(
             } else if (objectMatch) {
                 parsed = JSON.parse(objectMatch[0]);
             } else {
-                logExtractorWarn(`Failed to parse JSON from ${sourceName}: ${raw.slice(0, 200)}`);
+                logExtractorWarn(`Failed to parse JSON from ${sourceName}`);
                 return [];
             }
         }
@@ -923,7 +921,7 @@ export function toStorableJob(
     pageUrl: string
 ): Record<string, unknown> {
     return {
-        url: record.applyLink || pageUrl,
+        url: pageUrl,
         title: record.title,
         company: record.company,
         description: record.rawDescription ?? `${record.title} at ${record.company}`,

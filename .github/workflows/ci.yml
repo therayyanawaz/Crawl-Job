@@ -190,6 +190,7 @@ jobs:
       PGPASSWORD: crawljob_ci_pw
       PGDATABASE: crawl_job_ci
       PGSSL: 'false'
+      CRAWL_JOB_TEST_DB: '1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4

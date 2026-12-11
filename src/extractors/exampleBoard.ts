@@ -54,7 +54,8 @@ export async function extractExampleBoard(
     }).catch(() => null);
     const enqueued = enqueuedResult?.addedRequests.length ?? 0;
 
-    const nextHref = await page.getAttribute('.pagination-next', 'href').catch(() => null);
+    const nextHref = await page.locator('.pagination-next')
+        .evaluateAll(elements => elements[0]?.getAttribute('href') ?? null);
     if (nextHref) {
         const nextUrl = new URL(nextHref, url).toString();
         await addRequests([nextUrl], { label: 'BOARD_HUB' }).catch(() => null);

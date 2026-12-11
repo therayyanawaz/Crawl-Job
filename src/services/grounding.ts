@@ -1,3 +1,5 @@
+import { load } from 'cheerio';
+
 /**
  * W27 — ground model output in the page that produced it.
  *
@@ -75,16 +77,31 @@ export function isGroundedRecord(
     return { grounded: false, reason: 'title not found in the crawled page' };
 }
 
+function safeApplicationUrl(raw: string | null | undefined, base: string): string | null {
+    if (!raw) return null;
+    try {
+        const url = new URL(raw, base);
+        if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch { /* malformed URL */ }
+    return null;
+}
+
 export function groundExtraction<T extends JobLike>(
     records: T[],
     opts: { html: string; pageUrl: string },
 ): GroundingReport<T> {
     const corpus = pageCorpus(opts.html);
+    const $ = load(opts.html);
+    const observedLinks = new Set($('a[href]').toArray().map(element => safeApplicationUrl($(element).attr('href'), opts.pageUrl)));
     const accepted: T[] = [];
     const rejected: Array<GroundingRejection<T>> = [];
     for (const record of records) {
         const verdict = isGroundedRecord(record, corpus, opts.pageUrl);
-        if (verdict.grounded) accepted.push(record);
+        if (verdict.grounded) {
+            const link = safeApplicationUrl(record.applyLink, opts.pageUrl);
+            const verified = link && observedLinks.has(link) ? link : safeApplicationUrl(opts.pageUrl, opts.pageUrl);
+            accepted.push(record.applyLink === undefined ? record : { ...record, applyLink: verified ?? '' });
+        }
         else rejected.push({ record, reason: verdict.reason });
     }
     return { accepted, rejected, checked: records.length };

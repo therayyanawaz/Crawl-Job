@@ -70,7 +70,9 @@ tests.push({
         if (/Math\.max\(\s*MIN_JOBS_BEFORE_HEADLESS/.test(source)) {
             throw new Error('a second threshold still overrides the operator setting');
         }
-        if (!/force: process\.env\.HEADLESS_ALWAYS/.test(source)) throw new Error('HEADLESS_ALWAYS override is not wired');
+        if (!/force:[^,\n]*process\.env\.HEADLESS_ALWAYS\s*===\s*'1'/.test(source)) {
+            throw new Error('HEADLESS_ALWAYS override is not wired');
+        }
     },
 });
 

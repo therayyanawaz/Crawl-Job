@@ -87,7 +87,7 @@ export async function validateProxy(
 
         if (response.statusCode !== 200) return null;
         if (elapsed > maxResponseTimeMs) {
-            log.debug(`[Validator] Proxy too slow (${elapsed}ms): ${proxyUrl}`);
+            log.debug(`[Validator] Proxy too slow (${elapsed}ms): ${proxy.host}:${proxy.port}`);
             return null;
         }
 
@@ -97,7 +97,7 @@ export async function validateProxy(
 
         // Transparent proxies still expose your real IP – reject them (unless manual/paid proxy)
         if (anonymity === 'transparent' && proxy.source !== 'manual') {
-            log.debug(`[Validator] Transparent proxy rejected: ${proxyUrl}`);
+            log.debug(`[Validator] Transparent proxy rejected: ${proxy.host}:${proxy.port}`);
             return null;
         }
 
@@ -120,9 +120,9 @@ export async function validateProxy(
         }
 
         if (proxy.source === 'manual') {
-            log.warning(`[Validator] Manual proxy validation failed (${proxyUrl}): ${message}`);
+            log.warning(`[Validator] Manual proxy validation failed (${proxy.host}:${proxy.port})`);
         } else {
-            log.debug(`[Validator] Proxy failed: ${message}`);
+            log.debug('[Validator] Proxy validation failed.');
         }
         return null;
     }

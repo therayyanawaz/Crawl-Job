@@ -337,3 +337,13 @@ prove.
 `npm run handoff -- --base <commit>` packages a commit range instead of the
 working tree.
 
+
+## Browser and deployment isolation
+
+For Docker runs that use Chromium, configure the [Playwright seccomp profile](https://playwright.dev/docs/docker#crawling-and-scraping) for the installed Playwright version. Keep the non-root image user and Chromium sandbox enabled. Pass the local profile with `docker run --security-opt seccomp=/path/to/profile.json`, or add the same setting under the service's `security_opt` in a Compose override. On Docker Desktop, Chromium failed to start with the default profile and rendered a fixture successfully with the Playwright profile.
+
+Use a dedicated browser environment with outbound firewall rules that deny private, loopback, and link-local destinations. Enforce this at any proxy that resolves destination names on the browser?s behalf. Browser routing and DNS prechecks do not pin Chromium connections or cover every redirect. The HTTP provider transport validates redirects and checks DNS addresses when connecting.
+
+Run the Linux installer from a verified, root-owned release. For a rerun with an existing service-owned checkout, set `CRAWL_JOB_TRUSTED_UNIT` to the unit from that trusted release. The unit and its parent directories must be root-owned and must not be group- or world-writable. On first install, configure `/etc/crawl-job/env` before running a production crawl.
+
+The evaluator omits contact details by default. Set `JD_EVALUATOR_SHARE_CV=true` only when you intend to send the full CV to the configured model provider.

@@ -48,7 +48,8 @@ Headless tier (Playwright, conditional unless paid proxy)
 ### 🎯 Headless activation logic
 
 - ✅ Always run if paid/residential proxy is detected
-- ⚡ Otherwise run only if jobs are below `MIN_JOBS_BEFORE_HEADLESS` (default `15`)
+- Otherwise launch when no jobs were stored, or when a source fails and coverage is below `HEADLESS_SKIP_THRESHOLD`.
+- Set `HEADLESS_ALWAYS=1` to force browser crawling. Proxy setup runs only when the browser tier is selected.
 
 ## 🌐 Source matrix
 
@@ -95,13 +96,16 @@ Minimum recommended values:
 
 ```bash
 # Database (either DATABASE_URL or PG* variables)
-DATABASE_URL=postgresql://postgres:password@localhost:5432/attack
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=attack
+PGUSER=crawler
 
 # Required API key
 SERPER_API_KEY=your_real_key
 
 # Optional proxies (comma-separated)
-PROXY_URLS=http://user:pass@host:port
+PROXY_URLS=http://proxy.example:8080
 ```
 
 ### 3) Prepare PostgreSQL
@@ -140,6 +144,8 @@ It supports **any AI provider** via the bundled `model-select` tool.
 ### Quick Setup (Recommended)
 
 ```bash
+npm --prefix model-select ci
+npm --prefix model-select run build
 npm run setup
 ```
 

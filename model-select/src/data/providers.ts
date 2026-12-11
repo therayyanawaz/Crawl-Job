@@ -306,11 +306,6 @@ function buildProviders(): ProviderDefinition[] {
 
 export const PROVIDERS: ProviderDefinition[] = buildProviders();
 
-function section(title: string, ids: string[]): ProviderSection {
-  const available = new Set(PROVIDERS.map((p) => p.id));
-  return { title, providerIds: ids.filter((id) => available.has(id)) };
-}
-
 export const PROVIDER_SECTIONS: ProviderSection[] = [];
 
 /**

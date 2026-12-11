@@ -1,3 +1,7 @@
+import { isPrivateHost, publicFetch } from './outboundNetwork.js';
+import { ensureRequestInterception } from './requestInterception.js';
+import { fetchWithTimeout, readCapped } from '../providers/_http.js';
+export { isPrivateHost } from './outboundNetwork.js';
 /**
  * src/utils/livenessChecker.ts
  *
@@ -60,73 +64,6 @@ export interface ReverifyResult {
 
 // ─── Private IP Blocklist (SSRF Protection) ───────────────────────────────────
 // Borrowed from career-ops/liveness-browser.mjs
-
-const PRIVATE_HOST_PATTERNS: RegExp[] = [
-    // IPv4 private ranges
-    /^127\./,
-    /^10\./,
-    /^172\.(1[6-9]|2\d|3[01])\./,
-    /^192\.168\./,
-    /^0\./,
-    /^169\.254\./,
-    // IPv6
-    /^::$/,
-    /^::1$/,
-    /^fc00:/i,
-    /^fe80:/i,
-    // Hostnames
-    /^localhost$/i,
-    /^localhost\.localdomain$/i,
-    /^internal$/i,
-];
-
-const PRIVATE_CIDR_BLOCKS = [
-    // RFC 6598 Carrier-grade NAT: 100.64.0.0/10
-    // Using startsWith('100.') is a superset that catches 100.0.0.0-100.127.255.255
-    // which includes some public IPs (100.0.0.0-100.63.255.255). Acceptable overblock
-    // for a conservative scraper — better safe than SSRF-vulnerable.
-    { prefix: '100.', mask: 8 },
-    { prefix: '198.18.', mask: 16 }, // RFC 2544 benchmark
-    { prefix: '240.', mask: 4 },     // RFC 6890 reserved
-];
-
-/**
- * Normalizes a hostname by stripping IPv6 brackets, FQDN trailing dots, and
- * lowercasing. Handles IPv4-mapped IPv6 addresses (RFC 4291).
- */
-function normalizeHost(host: string): string {
-    let h = host.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-
-    // Handle IPv4-mapped IPv6: ::ffff:1.2.3.4 → 1.2.3.4
-    const mappedMatch = h.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    if (mappedMatch) {
-        h = mappedMatch[1];
-    }
-
-    return h;
-}
-
-/**
- * Returns true if the hostname points to a private, loopback, or reserved network.
- * This prevents SSRF attacks where a manipulated URL redirects the scraper
- * to internal services (e.g., 169.254.169.254 for cloud metadata).
- */
-export function isPrivateHost(hostname: string): boolean {
-    const normalized = normalizeHost(hostname);
-    if (!normalized) return true;
-
-    // Exact pattern matches
-    if (PRIVATE_HOST_PATTERNS.some((p) => p.test(normalized))) {
-        return true;
-    }
-
-    // CIDR block checks
-    for (const block of PRIVATE_CIDR_BLOCKS) {
-        if (normalized.startsWith(block.prefix)) return true;
-    }
-
-    return false;
-}
 
 /**
  * Validates a job URL before making any HTTP request.
@@ -452,7 +389,7 @@ export async function checkUrlLiveness(
 
     // 1. Lightweight HTTP HEAD request first
     try {
-        const headResp = await fetch(url, {
+        const headResp = await publicFetch(url, {
             method: 'HEAD',
             signal: AbortSignal.timeout(5000),
             redirect: 'manual',
@@ -482,10 +419,11 @@ export async function checkUrlLiveness(
 
     // 2. Full GET with follow for body inspection
     try {
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'GET',
             signal: AbortSignal.timeout(10000),
             redirect: 'follow',
+            allowHttpErrors: true,
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -493,7 +431,7 @@ export async function checkUrlLiveness(
             },
         });
 
-        const html = await response.text();
+        const html = await readCapped(response);
         const title = extractTitle(html);
         const bodyText = extractText(html).slice(0, 5000);
         const finalUrl = response.url;
@@ -705,6 +643,7 @@ const LIVENESS_CONTEXT_OPTIONS = {
     userAgent:
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
     locale: 'en-US',
+    serviceWorkers: 'block' as const,
 };
 
 /**
@@ -759,6 +698,7 @@ export async function checkUrlLivenessPlaywright(
     }
 
     try {
+        await ensureRequestInterception(page, false);
         const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAVIGATE_TIMEOUT_MS });
         const status = response?.status() ?? 0;
         await page.waitForTimeout(HYDRATION_WAIT_MS + extraSettleMs);
@@ -818,7 +758,7 @@ export function createHeadedPageProvider(chromium: any): {
             if (page) return page;
             if (launchFailed) return null;
             try {
-                browser = await chromium.launch({ headless: false });
+                browser = await chromium.launch({ chromiumSandbox: true, headless: false });
                 const context = await browser.newContext(LIVENESS_CONTEXT_OPTIONS);
                 page = await context.newPage();
                 return page;
@@ -909,7 +849,7 @@ export async function checkLiveness(args: string[] = []): Promise<void> {
     let active = 0, expired = 0, uncertain = 0;
     try {
         const { chromium } = await import('playwright');
-        const browser = await chromium.launch({ headless: true });
+        const browser = await chromium.launch({ chromiumSandbox: true, headless: true });
         const page = await newLivenessPage(browser);
         const headed = noFallback ? null : createHeadedPageProvider(chromium);
         const getHeadedPage = headed ? () => headed.get() : undefined;

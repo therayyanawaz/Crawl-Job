@@ -3,7 +3,6 @@
 //
 // Token files stay out of `.env.modelselect`.
 
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -96,23 +95,13 @@ function formPost(url: string, body: Record<string, string>, fetchImpl: FetchImp
 export function printDeviceInstructions(instr: DeviceInstruction): void {
   console.log();
   console.log("To continue:");
-  console.log(`  1. Open: ${instr.url}`);
-  if (instr.userCode) console.log(`  2. If prompted, enter code: ${instr.userCode}`);
-  tryOpenBrowser(instr.url);
-}
-
-function tryOpenBrowser(url: string): void {
-  // Best effort only; the printed URL above is the fallback.
-  try {
-    const cmd = process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
-    const args = process.platform === "win32" ? ["", url] : [url];
-    const child = spawn(cmd, args, { shell: process.platform === "win32", stdio: "ignore", detached: true });
-    child.unref();
-    void child;
-    console.log("  (Opened browser for verification)");
-  } catch {
-    console.log("  Could not open browser automatically — use the URL above.");
+  const url = new URL(instr.url);
+  const origins = ["https://auth.x.ai", "https://platform.minimax.io", "https://platform.minimaxi.com"];
+  if (!origins.includes(url.origin) || url.username || url.password) {
+    throw new Error("Unexpected device verification URL");
   }
+  console.log(`  1. Open: ${url.href}`);
+  if (instr.userCode) console.log(`  2. If prompted, enter code: ${instr.userCode}`);
 }
 
 async function jsonBody(res: Response): Promise<Record<string, unknown> | null> {

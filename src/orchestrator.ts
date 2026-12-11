@@ -1,3 +1,5 @@
+import { getPersistConcurrency } from './utils/persistenceQueue.js';
+import { ingestJob } from './utils/ingestJob.js';
 /**
  * src/orchestrator.ts
  *
@@ -25,21 +27,7 @@
  */
 
 import { log, Dataset } from 'crawlee';
-import { z } from 'zod';
-import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { isDurableOutcome } from './utils/jobStore.js';
-import { persistWithRetry } from './utils/resilientPersist.js';
-import { recordFailure } from './utils/persistenceDeadLetter.js';
-import type { StorableJob } from './utils/jobStore.js';
-import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
-import { runJobsParallel } from './utils/jobBatchRunner.js';
 import { decideHeadlessLaunch, resolveHeadlessSkipThreshold } from './utils/headlessDecision.js';
-import {
-    recordJobDeduplicated,
-    recordJobExtracted, recordStageDuration,
-    recordJobPersistenceFailed,
-    recordJobStored,
-} from './utils/metrics.js';
 
 // ── Source imports
 import { fetchSerperJobs } from './sources/serperApi.js';
@@ -49,11 +37,12 @@ import { fetchInternshalaJobs } from './sources/internshalaHttp.js';
 import { fetchNaukriJobs } from './sources/naukriHttp.js';
 
 // ── Provider system imports (Phase 2: Core Logic)
-import { loadProviders, fetchJobsForEntry, fetchEntryResult } from './providers/index.js';
+import { loadProviders, fetchEntryResult } from './providers/index.js';
 import { providerJobToRawListing } from './domain/providerRecord.js';
 import { loadPortalConfig, getFilteredCompanies } from './utils/portalConfig.js';
 import { filterJobs } from './utils/filterPipeline.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { storagePath, storageRoot } from './utils/statePaths.js';
 import { rankJobs, loadWeights } from './utils/ranking.js';
 import type { Job as ProviderJob } from './providers/_types.js';
 
@@ -71,81 +60,6 @@ const HEADLESS_SKIP_THRESHOLD = resolveHeadlessSkipThreshold(
 );
 
 // ─── Zod Schema (aligned with STRATEGY.md § 7) ───────────────────────────────
-
-const JobSchema = z.object({
-    url: z.string().url(),
-    title: z.string().min(2),
-    company: z.string().default('Unknown Company'),
-    description: z.string().min(10),
-    location: z.string().optional(),
-    postedDate: z.string().optional(),
-    jobType: z.string().optional(),
-    salary: z.string().optional(),
-    experience: z.string().optional(),
-    seniority: z.string().optional(),
-    source: z.string().optional(),
-    platform: z.string().optional(),
-    platformJobId: z.string().optional(),
-    applyUrl: z.string().optional(),
-    sourceTier: z.string().optional(),
-    scrapedAt: z.string().datetime(),
-});
-
-type JobRecord = z.infer<typeof JobSchema>;
-
-// ─── Job Save Pipeline ────────────────────────────────────────────────────────
-
-async function saveJobFromSource(raw: RawJobListing, dataset: Dataset): Promise<boolean> {
-    const withTimestamp = {
-        ...raw,
-        scrapedAt: new Date().toISOString(),
-        platform: raw.source,
-        sourceTier: raw.sourceTier ?? 'direct_crawl',
-    };
-
-    let clean: JobRecord;
-    try {
-        clean = JobSchema.parse(withTimestamp);
-    } catch (err) {
-        log.debug(`[Orchestrator] Validation failed for "${raw.title}": ${err}`);
-        return false;
-    }
-    recordJobExtracted();
-
-    const dedupStartedAt = process.hrtime.bigint();
-    const { isDuplicate, reason } = await isDuplicateJob(clean);
-    recordStageDuration('dedup', Number(process.hrtime.bigint() - dedupStartedAt) / 1e6);
-    if (isDuplicate) {
-        recordJobDeduplicated();
-        log.debug(`[Orchestrator] DUPLICATE (${reason}): "${clean.title}" @ "${clean.company}"`);
-        return false;
-    }
-
-    // Acknowledge only after the durable write commits; the Dataset copy is a
-    // recovery path, not evidence that the row was stored in PostgreSQL.
-    const persistStartedAt = process.hrtime.bigint();
-    const persisted = (await persistWithRetry(clean as unknown as StorableJob)).result;
-    recordStageDuration('persist', Number(process.hrtime.bigint() - persistStartedAt) / 1e6);
-    const durable = isDurableOutcome(persisted);
-    if (durable) {
-        recordJobStored();
-        await markJobAsStored(clean);
-    } else {
-        recordJobPersistenceFailed();
-        log.error(`[Orchestrator] ✗ ${persisted.outcome} persistence for "${clean.title}" @ "${clean.company}": ${persisted.reason ?? ''}`);
-    }
-
-    try {
-        await dataset.pushData(clean);
-    } catch (err) {
-        log.error(`[Orchestrator] pushData failed: ${err}`);
-        return false;
-    }
-    if (durable) log.info(`[Orchestrator] ✓ Stored [${clean.source}]: "${clean.title}" @ "${clean.company}"`);
-    return durable;
-}
-
-// ─── Tier Execution Helpers ───────────────────────────────────────────────────
 
 async function runTier(
     tierName: string,
@@ -185,17 +99,29 @@ async function runTier(
     return { results, totalJobs };
 }
 
-async function processTierResultsParallel(
+async function processTierResults(
     results: SourceResult[],
     dataset: Dataset
-): Promise<{ stored: number; duplicates: number }> {
-    // Ordering between jobs is not required for correctness: dedup + persistence are idempotent.
-    const jobs = results.flatMap((result) => result.jobs);
-    const run = await runJobsParallel(jobs, (job) => saveJobFromSource(job, dataset));
-    return {
-        stored: run.stored,
-        duplicates: run.skipped,
-    };
+): Promise<{ stored: number; duplicates: number; invalid: number; perSource: Map<string, number> }> {
+    const summary = { stored: 0, duplicates: 0, invalid: 0, perSource: new Map<string, number>() };
+    const jobs = results.flatMap(({ source, jobs }) => jobs.map(job => ({ source, job })));
+    const concurrency = getPersistConcurrency();
+    for (let offset = 0; offset < jobs.length; offset += concurrency) {
+        const outcomes = await Promise.all(jobs.slice(offset, offset + concurrency).map(async ({ source, job }) => ({
+            source, outcome: await ingestJob({ ...job }, 'Orchestrator', 'direct_crawl', record => dataset.pushData(record)),
+        })));
+        for (const { source, outcome } of outcomes) {
+            if (outcome === 'stored') {
+                summary.stored++;
+                summary.perSource.set(source, (summary.perSource.get(source) ?? 0) + 1);
+            } else if (outcome === 'duplicate') {
+                summary.duplicates++;
+            } else if (outcome === 'invalid') {
+                summary.invalid++;
+            }
+        }
+    }
+    return summary;
 }
 
 // ─── Main Orchestrator ────────────────────────────────────────────────────────
@@ -206,6 +132,7 @@ export interface OrchestratorResult {
     totalValidationFailed: number;
     tierBreakdown: Record<string, { raw: number; stored: number }>;
     headlessNeeded: boolean;
+    headlessReason: string;
     jobsCollectedBeforeHeadless: number;
     headlessSkipThreshold: number;
     durationMs: number;
@@ -220,7 +147,9 @@ export interface OrchestratorResult {
  */
 export async function runOrchestrator(
     queries: SearchQuery[],
-    hasPaidProxy: boolean = false
+    hasPaidProxy = false,
+    initialStored = 0,
+    initialFailures = 0
 ): Promise<OrchestratorResult> {
     const orchestratorStart = Date.now();
     const dataset = await Dataset.open();
@@ -240,20 +169,22 @@ export async function runOrchestrator(
     const tier1Fetchers = queries.map(q => () => fetchSerperJobs(q));
     const tier1 = await runTier('Serper.dev API', 'TIER_0', tier1Fetchers);
 
-    const tier1Persist = await processTierResultsParallel(tier1.results, dataset);
+    const tier1Persist = await processTierResults(tier1.results, dataset);
     const tier1stored = tier1Persist.stored;
     totalStored += tier1Persist.stored;
     totalDuplicatesSkipped += tier1Persist.duplicates;
+    totalValidationFailed += tier1Persist.invalid;
     tierBreakdown['serper_api'] = { raw: tier1.totalJobs, stored: tier1stored };
 
     // ── TIER 2: Jobicy RSS (SECONDARY — always runs as supplement) ────────────
     const tier2Fetchers = queries.map(q => () => fetchJobicyRss(q));
     const tier2 = await runTier('Jobicy RSS', 'TIER_0', tier2Fetchers);
 
-    const tier2Persist = await processTierResultsParallel(tier2.results, dataset);
+    const tier2Persist = await processTierResults(tier2.results, dataset);
     const tier2stored = tier2Persist.stored;
     totalStored += tier2Persist.stored;
     totalDuplicatesSkipped += tier2Persist.duplicates;
+    totalValidationFailed += tier2Persist.invalid;
     tierBreakdown['jobicy_rss'] = { raw: tier2.totalJobs, stored: tier2stored };
 
     // ── TIER 3: RSS + HTTP sources (TERTIARY — run in parallel) ───────────────
@@ -267,21 +198,22 @@ export async function runOrchestrator(
     }
     const tier3 = await runTier('RSS & HTTP Sources', 'TIER_1', tier3Fetchers);
 
-    const tier3Persist = await processTierResultsParallel(tier3.results, dataset);
+    const tier3Persist = await processTierResults(tier3.results, dataset);
     const tier3stored = tier3Persist.stored;
     totalStored += tier3Persist.stored;
     totalDuplicatesSkipped += tier3Persist.duplicates;
+    totalValidationFailed += tier3Persist.invalid;
     tierBreakdown['indeed_rss'] = {
         raw: tier3.results.filter(r => r.source === 'indeed_rss').reduce((s, r) => s + r.jobs.length, 0),
-        stored: 0,
+        stored: tier3Persist.perSource.get('indeed_rss') ?? 0,
     };
     tierBreakdown['internshala'] = {
         raw: tier3.results.filter(r => r.source === 'internshala').reduce((s, r) => s + r.jobs.length, 0),
-        stored: 0,
+        stored: tier3Persist.perSource.get('internshala') ?? 0,
     };
     tierBreakdown['naukri'] = {
         raw: tier3.results.filter(r => r.source === 'naukri').reduce((s, r) => s + r.jobs.length, 0),
-        stored: 0,
+        stored: tier3Persist.perSource.get('naukri') ?? 0,
     };
 
     // ── TIER 4: ATS Provider System (Phase 2) ────────────────────────────────
@@ -319,6 +251,7 @@ export async function runOrchestrator(
                     return [];
                 }
 
+                if (outcome.error) providerFailures++;
                 const jobs = outcome.jobs;
 
                 // Apply filter pipeline from portal config
@@ -347,11 +280,12 @@ export async function runOrchestrator(
             for (const feedProv of providers) {
                 if (feedProviderIds.includes(feedProv.id)) {
                     try {
-                        const jobs = await fetchJobsForEntry(
+                        const result = await fetchEntryResult(
                             { name: feedProv.id, provider: feedProv.id },
                             feedProv
                         );
-                        providerJobs.push(...jobs);
+                        if (result.error) providerFailures++;
+                        providerJobs.push(...result.jobs);
                     } catch (err: any) {
                         providerFailures++;
                         log.warning(`[Providers] Feed provider "${feedProv.id}" failed: ${err.message}`);
@@ -377,9 +311,9 @@ export async function runOrchestrator(
         }, loadWeights());
         providerJobs = ranked.map((entry) => entry.job);
         try {
-            mkdirSync('storage', { recursive: true });
+            mkdirSync(storageRoot(), { recursive: true });
             writeFileSync(
-                'storage/last-ranking.json',
+                storagePath('last-ranking.json'),
                 JSON.stringify(ranked.slice(0, 25).map((entry) => ({
                     url: entry.job.url,
                     title: entry.job.title,
@@ -402,16 +336,17 @@ export async function runOrchestrator(
 
         // Dedup + persist through standard pipeline
         for (const job of providerJobs) {
-            recordJobExtracted();
             const record: RawJobListing = providerJobToRawListing(job);
 
             // Use saveJobFromSource for dedup + persistence
-            const saved = await saveJobFromSource(record, dataset);
-            if (saved) {
+            const saved = await ingestJob({ ...record }, 'Orchestrator', 'direct_crawl', row => dataset.pushData(row));
+            if (saved === 'stored') {
                 totalStored++;
                 providerStored++;
-            } else {
+            } else if (saved === 'duplicate') {
                 totalDuplicatesSkipped++;
+            } else if (saved === 'invalid') {
+                totalValidationFailed++;
             }
         }
     } else {
@@ -420,13 +355,14 @@ export async function runOrchestrator(
     tierBreakdown['provider_system'] = { raw: providerJobs.length, stored: providerStored };
 
     // ── TIER 5 DECISION: Do we need headless? ─────────────────────────────────
-    const combinedBeforeHeadless = totalStored;
+    const combinedBeforeHeadless = initialStored + totalStored;
     const effectiveSkipThreshold = HEADLESS_SKIP_THRESHOLD;
     const launchDecision = decideHeadlessLaunch({
         collected: combinedBeforeHeadless,
         threshold: effectiveSkipThreshold,
-        sourcesFailed: providerFailures,
-        force: process.env.HEADLESS_ALWAYS === '1',
+        sourcesFailed: providerFailures + initialFailures +
+            [...tier1.results, ...tier2.results, ...tier3.results].filter(result => result.error).length,
+        force: hasPaidProxy || process.env.HEADLESS_ALWAYS === '1',
     });
     const headlessNeeded = launchDecision.shouldLaunch;
     if (launchDecision.partialCollection) {
@@ -462,6 +398,7 @@ export async function runOrchestrator(
         totalValidationFailed,
         tierBreakdown,
         headlessNeeded,
+        headlessReason: launchDecision.reason,
         jobsCollectedBeforeHeadless: combinedBeforeHeadless,
         headlessSkipThreshold: effectiveSkipThreshold,
         durationMs,

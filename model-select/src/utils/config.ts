@@ -17,7 +17,13 @@ import {
 const LEGACY_SALT = "model-select-static-salt-v1";
 const MACHINE_KEY = process.env.USER ?? process.env.USERNAME ?? "default-user";
 const DERIVED_KEY = scryptSync(MACHINE_KEY, LEGACY_SALT, 32);
-const SEALED_PREFIX = "v2";
+const SEALED_PREFIX = "v3";
+
+function filePassphrase(): string {
+  const value = process.env.MODEL_SELECT_FILE_PASSPHRASE ?? "";
+  if (value.length < 16) throw new Error("Set MODEL_SELECT_FILE_PASSPHRASE to a strong passphrase of at least 16 characters");
+  return value;
+}
 
 // Storing a key in the config file is an explicit choice, never a silent
 // downgrade when the OS keychain is missing.
@@ -191,7 +197,7 @@ function fileStorageAllowed(): boolean {
 export function encryptValue(plaintext: string): string {
   try {
     const salt = randomBytes(16);
-    const key = scryptSync(MACHINE_KEY, salt, 32);
+    const key = scryptSync(filePassphrase(), salt, 32);
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const encrypted = `${cipher.update(plaintext, "utf8", "hex")}${cipher.final("hex")}`;
@@ -207,10 +213,10 @@ export function encryptValue(plaintext: string): string {
 export function decryptValue(encrypted: string): string {
   try {
     const parts = encrypted.split(":");
-    if (parts[0] === SEALED_PREFIX) {
+    if (parts[0] === SEALED_PREFIX || parts[0] === "v2") {
       if (parts.length !== 5) throw new Error("Invalid sealed key format");
       const [, saltHex, ivHex, tagHex, cipherHex] = parts;
-      const key = scryptSync(MACHINE_KEY, Buffer.from(saltHex, "hex"), 32);
+      const key = scryptSync(parts[0] === SEALED_PREFIX ? filePassphrase() : MACHINE_KEY, Buffer.from(saltHex, "hex"), 32);
       const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
       decipher.setAuthTag(Buffer.from(tagHex, "hex"));
       return `${decipher.update(cipherHex, "hex", "utf8")}${decipher.final("utf8")}`;
@@ -307,7 +313,7 @@ export async function saveProviderApiKey(
         reason: keychain.reason === "module-unavailable" ? "keychain-unavailable" : "storage-disabled",
         message:
           `${keychain.message}. The key was not saved. ` +
-          `Set ${ALLOW_FILE_STORAGE_ENV}=1 to store an encrypted key in the config file instead.`
+          `Set ${ALLOW_FILE_STORAGE_ENV}=1 and MODEL_SELECT_FILE_PASSPHRASE to use encrypted file storage.`
       };
     }
 
@@ -549,6 +555,7 @@ export async function migrateStoredKeysToEncryptedFormat(): Promise<boolean> {
     if (legacyProviders && Object.keys(legacyProviders).length > 0) {
       const defaultProfile = ensureProfile(DEFAULT_PROFILE);
 
+      let allLegacyKeysCopied = true;
       Object.entries(legacyProviders).forEach(([providerId, credential]) => {
         const rawValue = credential?.apiKey;
         if (!rawValue) {
@@ -562,6 +569,8 @@ export async function migrateStoredKeysToEncryptedFormat(): Promise<boolean> {
           if (encrypted) {
             configStore.set(`profiles.${DEFAULT_PROFILE}.providers.${providerId}.apiKey`, encrypted);
             migratedUnencrypted = true;
+          } else {
+            allLegacyKeysCopied = false;
           }
         }
       });
@@ -573,7 +582,9 @@ export async function migrateStoredKeysToEncryptedFormat(): Promise<boolean> {
         }
       }
 
-      configStore.delete("providers");
+      if (allLegacyKeysCopied) {
+        configStore.delete("providers");
+      }
       configStore.delete("selected");
     }
 
@@ -582,11 +593,14 @@ export async function migrateStoredKeysToEncryptedFormat(): Promise<boolean> {
     Object.entries(profiles).forEach(([profileName, profile]) => {
       Object.entries(profile.providers).forEach(([providerId, credential]) => {
         const rawValue = credential.apiKey;
-        if (!rawValue || rawValue.includes(":")) {
+        if (!rawValue || rawValue.startsWith(SEALED_PREFIX + ":")) {
           return;
         }
 
-        const encrypted = encryptValue(rawValue);
+        if (!fileStorageAllowed() || (process.env.MODEL_SELECT_FILE_PASSPHRASE ?? "").length < 16) return;
+        const clear = rawValue.includes(":") ? decryptValue(rawValue) : rawValue;
+        if (!clear) return;
+        const encrypted = encryptValue(clear);
         if (!encrypted) {
           return;
         }

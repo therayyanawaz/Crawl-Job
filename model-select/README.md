@@ -122,6 +122,7 @@ model-select profiles delete work
 
 - API keys stored in config are encrypted with AES-256-CBC using a machine-derived key.
 - If `keytar` is available, keys are stored in the OS keychain (`model-select-cli`) and encrypted-file fallback is not required.
+- File storage requires `MODEL_SELECT_ALLOW_FILE_STORAGE=1` and a strong `MODEL_SELECT_FILE_PASSPHRASE` of at least 16 characters. Supply it from a secret manager or your shell session. Use the same passphrase when reading the stored keys. Existing username-encrypted keys are readable for migration; migrate them with these settings enabled or replace them in the keychain.
 - Legacy plaintext keys are auto-migrated to encrypted format on startup.
 - Exported `.env.modelselect` files trigger a warning if not ignored by `.gitignore`, with optional auto-fix.
 

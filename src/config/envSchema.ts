@@ -113,7 +113,10 @@ export const envSchema = z.object({
     RANDOM_DELAY_RANGE_MS: numOrNullFromTruthy.default(null),
     OFF_HOURS_START: numeric.pipe(z.number().int().min(0).max(23)).default(22),
     OFF_HOURS_END: numeric.pipe(z.number().int().min(0).max(23)).default(6),
-    RATE_LIMIT_BACKOFF_MULTIPLIER: numeric.pipe(z.number().min(1).max(10)).optional(),
+    RATE_LIMIT_BACKOFF_MULTIPLIER: z.preprocess(
+        value => value === '' ? undefined : value,
+        numeric.pipe(z.number().min(1).max(10)).optional(),
+    ),
     MAX_BACKOFF_ATTEMPTS: positiveInt(20).default(5),
 
     DEDUP_ENABLED: boolUnlessFalse,

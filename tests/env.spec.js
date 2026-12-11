@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
+import { devNull } from 'node:os';
 
 const subprocessCode = `
-import { env } from './dist/config/env.js';
-process.stdout.write(JSON.stringify(env) + '\\n');
+import { describeEnv } from './dist/config/env.js';
+process.stdout.write(JSON.stringify(describeEnv()) + '\\n');
 `;
 
 function spawnWithOverrides(overrides) {
-    const envVars = { ...process.env, PATH: process.env.PATH };
+    const envVars = { ...process.env, DOTENV_CONFIG_PATH: devNull, PATH: process.env.PATH };
     for (const [key, value] of Object.entries(overrides)) {
         if (value === undefined) {
             delete envVars[key];
@@ -77,6 +78,9 @@ const tests = [
                 PGHOST: undefined,
                 PGPORT: undefined,
                 PGDATABASE: undefined,
+                DB_HOST: undefined,
+                DB_PORT: undefined,
+                DB_NAME: undefined,
                 ENABLE_ALERTS: undefined,
                 MIN_JOBS_BEFORE_HEADLESS: undefined,
                 HEADLESS_SKIP_THRESHOLD: undefined,

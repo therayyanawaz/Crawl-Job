@@ -9,7 +9,7 @@ const SECRET_KEY = /(api[_-]?key|token|secret|password|passwd|pwd|credential|aut
 
 /** Environment variables never passed to a child process. */
 export function isSensitiveEnvKey(key: string): boolean {
-    if (SECRET_KEY.test(key)) return true;
+    if (/^(DATABASE_URL|PROXY_URLS|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|ALERT_.*WEBHOOK.*|MODEL_SELECT_FILE_PASSPHRASE)$/i.test(key) || SECRET_KEY.test(key)) return true;
     // Database and cloud credentials have their own prefixes.
     return /^(PG|POSTGRES|SUPABASE|AWS|AZURE|GCP|R2|S3|SMTP|SERPER|JSEARCH|OPENAI|ANTHROPIC|GITHUB|GH)_/i.test(key);
 }
@@ -33,6 +33,7 @@ export function scrubbedEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Pro
  */
 export function redactText(input: string): string {
     return input
+        .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@')
         .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, '$1 [redacted]')
         .replace(/([?&](?:api[_-]?key|key|token|access_token|apikey|code)=)[^&\s"']+/gi, '$1[redacted]')
         .replace(/\b(?:sk|pk|ghp|gho|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}/g, '[redacted]');

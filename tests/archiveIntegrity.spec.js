@@ -55,7 +55,7 @@ tests.push({
         const plan = ai.planRestore({
             verification: ok, manifest: manifestFor(['1.json']), targetDir: '/tmp/x', existingNames: ['1.json'],
         });
-        if (!plan.ok) throw new Error('a sound plan was refused: ' + plan.refused);
+        if (plan.ok || !/already contains/.test(plan.refused)) throw new Error('an existing target was not refused');
         if (!plan.files[0].existsAlready) throw new Error('existing target not reported');
         if (plan.files[0].targetPath !== '/tmp/x/1.json') throw new Error('target path=' + plan.files[0].targetPath);
         const bad = ai.planRestore({

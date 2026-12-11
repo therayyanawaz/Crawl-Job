@@ -1,3 +1,4 @@
+import { redactText } from './redact.js';
 /**
  * src/utils/fileLogger.ts
  *
@@ -108,7 +109,7 @@ export function initFileLogger(): void {
         const text = typeof chunk === 'string' ? chunk : chunk.toString();
 
         if (writeStream && !isTruncating) {
-            writeStream.write(text);
+            writeStream.write(redactText(text));
 
             // Periodically check file size (every 1MB written)
             bytesSinceLastCheck += Buffer.byteLength(text);
@@ -140,7 +141,7 @@ export function initFileLogger(): void {
     process.stdout.write = (chunk: any, ...args: any[]): boolean => {
         const text = typeof chunk === 'string' ? chunk : chunk.toString();
         if (writeStream && !isTruncating) {
-            writeStream.write(text);
+            writeStream.write(redactText(text));
             bytesSinceLastCheck += Buffer.byteLength(text);
             if (bytesSinceLastCheck > 1024 * 1024) {
                 try {
@@ -156,7 +157,7 @@ export function initFileLogger(): void {
     process.stderr.write = (chunk: any, ...args: any[]): boolean => {
         const text = typeof chunk === 'string' ? chunk : chunk.toString();
         if (writeStream && !isTruncating) {
-            writeStream.write(text);
+            writeStream.write(redactText(text));
             bytesSinceLastCheck += Buffer.byteLength(text);
             if (bytesSinceLastCheck > 1024 * 1024) {
                 try {
@@ -196,7 +197,7 @@ export function logStructured(level: string, message: string, extra?: Record<str
         runId: jsonRunId,
         ...extra,
     };
-    jsonWriteStream.write(JSON.stringify(entry) + '\n');
+    jsonWriteStream.write(JSON.stringify(entry, (_key, value) => typeof value === 'string' ? redactText(value) : value) + '\n');
 }
 
 /**

@@ -62,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function storedConfigText(): string {
@@ -103,7 +104,8 @@ describe("credential storage mode", () => {
 
   it("stores an encrypted file key only when the user has opted in", async () => {
     keychain.__setKeytarLoaderForTests(async () => null);
-    process.env.MODEL_SELECT_ALLOW_FILE_STORAGE = "1";
+    vi.stubEnv("MODEL_SELECT_ALLOW_FILE_STORAGE", "1");
+    vi.stubEnv("MODEL_SELECT_FILE_PASSPHRASE", "fixture-only-passphrase");
 
     const result = await config.saveProviderApiKey("groq", "sk-file-fallback-789", "default");
 

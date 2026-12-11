@@ -3,7 +3,6 @@
 //
 // Token files stay out of `.env.modelselect`.
 
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,9 +25,6 @@ export function deviceOauthTokensPath(): string {
   return join(process.cwd(), "storage", "llm-device-oauth.json");
 }
 
-/** Test hook: last loaded map, so refresh keeps pairs together. */
-let loadedCache: Record<string, Partial<DeviceOauthTokens>> | null = null;
-
 export function readAllDeviceTokens(): Record<string, Partial<DeviceOauthTokens>> {
   const file = deviceOauthTokensPath();
   if (!existsSync(file)) return {};
@@ -46,9 +42,9 @@ export function readDeviceTokens(provider: OauthProvider): DeviceOauthTokens | n
   return {
     accessToken: raw.accessToken,
     refreshToken: raw.refreshToken,
-    tokenType: raw.tokenType,
+    ...(raw.tokenType === undefined ? {} : { tokenType: raw.tokenType }),
     expiresAt: Number(raw.expiresAt ?? 0),
-    idToken: raw.idToken,
+    ...(raw.idToken === undefined ? {} : { idToken: raw.idToken }),
   };
 }
 
@@ -95,23 +91,13 @@ function formPost(url: string, body: Record<string, string>, fetchImpl: FetchImp
 export function printDeviceInstructions(instr: DeviceInstruction): void {
   console.log();
   console.log("To continue:");
-  console.log(`  1. Open: ${instr.url}`);
-  if (instr.userCode) console.log(`  2. If prompted, enter code: ${instr.userCode}`);
-  tryOpenBrowser(instr.url);
-}
-
-function tryOpenBrowser(url: string): void {
-  // Best effort only; the printed URL above is the fallback.
-  try {
-    const cmd = process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
-    const args = process.platform === "win32" ? ["", url] : [url];
-    const child = spawn(cmd, args, { shell: process.platform === "win32", stdio: "ignore", detached: true });
-    child.unref();
-    void child;
-    console.log("  (Opened browser for verification)");
-  } catch {
-    console.log("  Could not open browser automatically — use the URL above.");
+  const url = new URL(instr.url);
+  const origins = ["https://auth.x.ai", "https://platform.minimax.io", "https://platform.minimaxi.com"];
+  if (!origins.includes(url.origin) || url.username || url.password) {
+    throw new Error("Unexpected device verification URL");
   }
+  console.log(`  1. Open: ${url.href}`);
+  if (instr.userCode) console.log(`  2. If prompted, enter code: ${instr.userCode}`);
 }
 
 async function jsonBody(res: Response): Promise<Record<string, unknown> | null> {
@@ -215,7 +201,7 @@ export async function loginXaiDevice(options: { fetchImpl?: FetchImpl; sleep?: (
     expiresInSec: expiresIn,
     intervalMs: intervalSec * 1000,
     fetchImpl,
-    sleep: options.sleep,
+    ...(options.sleep ? { sleep: options.sleep } : {}),
   });
   if (!payload.access_token) throw new Error("Token response did not include access_token");
   const tokens: DeviceOauthTokens = {
@@ -223,7 +209,7 @@ export async function loginXaiDevice(options: { fetchImpl?: FetchImpl; sleep?: (
     refreshToken: String(payload.refresh_token ?? ""),
     tokenType: String(payload.token_type ?? "Bearer"),
     expiresAt: expiryFrom(payload),
-    idToken: payload.id_token ? String(payload.id_token) : undefined,
+    ...(payload.id_token ? { idToken: String(payload.id_token) } : {}),
   };
   saveDeviceTokens("xai-oauth", tokens);
   return tokens;
@@ -347,7 +333,7 @@ export async function refreshDeviceTokens(
     refreshToken: String(data.refresh_token ?? tokens.refreshToken),
     tokenType: String(data.token_type ?? tokens.tokenType ?? "Bearer"),
     expiresAt: expiryFrom(data, "expired_in") || expiryFrom(data),
-    idToken: data.id_token ? String(data.id_token) : tokens.idToken,
+    ...(data.id_token ? { idToken: String(data.id_token) } : tokens.idToken === undefined ? {} : { idToken: tokens.idToken }),
   };
   saveDeviceTokens(provider, next);
   return next;

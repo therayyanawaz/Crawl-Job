@@ -30,7 +30,7 @@ const testCases = [
             };
 
             for (let i = 0; i < 50; i++) {
-                await ensureRequestInterception(page, false);
+                await ensureRequestInterception(page, false, async () => {});
             }
 
             if (routeCallCount !== 1) {
@@ -41,7 +41,7 @@ const testCases = [
                 throw new Error('expected route handler to be registered');
             }
 
-            const outcome = handler(createMockRoute('https://example.com/jobs', 'document'));
+            const outcome = await handler(createMockRoute('https://example.com/jobs', 'document'));
             if (outcome !== 'continued') {
                 throw new Error(`expected document request to continue, got ${outcome}`);
             }

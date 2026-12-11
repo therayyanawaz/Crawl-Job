@@ -7,7 +7,6 @@ import {
   preferredSilentDefault,
   providerGroupForSlug,
   resolveCatalogModel,
-  staticCatalog,
   staticCatalogProviders,
   xaiStaticCatalog,
 } from "./hermesCatalog.js";

@@ -58,7 +58,7 @@ export function compareMembers(expected: string[], actual: string[]): { missing:
     const want = new Set(expected);
     const missing = [...want].filter((m) => !have.has(m)).sort();
     const extra = [...have].filter((m) => !want.has(m)).sort();
-    return { missing, extra, ok: missing.length === 0 && extra.length === 0 };
+    return { missing, extra, ok: missing.length === 0 && extra.length === 0 && have.size === actual.length && want.size === expected.length };
 }
 
 export interface ManifestLike {
@@ -98,6 +98,9 @@ export function verifyArchive(input: {
     if (typeof input.manifest.archiveSizeBytes === 'number' && input.manifest.archiveSizeBytes !== input.archiveSizeBytes) {
         problems.push(`archive size ${input.archiveSizeBytes} does not match the manifest (${input.manifest.archiveSizeBytes})`);
     }
+    if (new Set(expected).size !== expected.length || new Set(input.tarMembers).size !== input.tarMembers.length) {
+        problems.push('duplicate archive member names');
+    }
     if (members.missing.length > 0) problems.push(`archive is missing ${members.missing.length} expected member(s): ${members.missing.join(', ')}`);
     if (members.extra.length > 0) problems.push(`archive contains ${members.extra.length} unexpected member(s): ${members.extra.join(', ')}`);
 
@@ -124,6 +127,8 @@ export function planRestore(input: {
         targetPath: `${input.targetDir.replace(/[\\/]+$/, '')}/${name}`,
         existsAlready: existing.has(name),
     }));
+    const collision = files.find(file => file.existsAlready);
+    if (collision) return { ok: false, targetDir: input.targetDir, files, refused: "Restore target already contains " + collision.name };
     if (!input.verification.ok) {
         return { ok: false, targetDir: input.targetDir, files, refused: input.verification.problems[0] };
     }

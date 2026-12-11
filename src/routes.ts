@@ -1,3 +1,5 @@
+import { ingestJob } from './utils/ingestJob.js';
+export type { JobRecord } from './utils/ingestJob.js';
 /**
  * src/routes.ts
  *
@@ -27,20 +29,7 @@
 
 import { recordStageDuration } from './utils/metrics.js';
 import { createPlaywrightRouter } from 'crawlee';
-import { z } from 'zod';
 import { Selectors } from './config.js';
-import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
-import { isDurableOutcome } from './utils/jobStore.js';
-import { persistWithRetry } from './utils/resilientPersist.js';
-import { recordFailure } from './utils/persistenceDeadLetter.js';
-import type { StorableJob } from './utils/jobStore.js';
-import { enqueuePersistenceTask } from './utils/persistenceQueue.js';
-import {
-    recordJobDeduplicated,
-    recordJobExtracted,
-    recordJobPersistenceFailed,
-    recordJobStored,
-} from './utils/metrics.js';
 
 // ── Ollama LLM extraction
 import {
@@ -69,75 +58,8 @@ export const router = createPlaywrightRouter();
 
 // ─── Shared Zod Schema ────────────────────────────────────────────────────────
 
-const JobSchema = z.object({
-    url: z.string().url(),
-    title: z.string().min(2),
-    company: z.string().default('Unknown Company'),
-    description: z.string().min(10),  // relaxed from 50: some API sources have short descriptions
-    location: z.string().optional(),
-    postedDate: z.string().optional(),
-    jobType: z.string().optional(),
-    salary: z.string().optional(),
-    seniority: z.string().optional(),
-    experience: z.string().optional(),
-    source: z.string().optional(),
-    platform: z.string().optional(),
-    platformJobId: z.string().optional(),
-    applyUrl: z.string().optional(),
-    sourceTier: z.string().optional(),
-    scrapedAt: z.string().datetime(),
-});
-
-export type JobRecord = z.infer<typeof JobSchema>;
-
-// ─── Shared Save Helper ───────────────────────────────────────────────────────
-
-async function saveJob(
-    raw: Record<string, unknown>,
-    pushData: (data: Record<string, unknown>) => Promise<void>,
-    log: PlaywrightCrawlingContext_log
-): Promise<void> {
-    const withTimestamp = {
-        ...raw,
-        scrapedAt: new Date().toISOString(),
-        sourceTier: raw.sourceTier ?? 'headless',
-        platform: raw.platform ?? raw.source ?? 'unknown',
-    };
-
-    let clean: JobRecord;
-    try {
-        clean = JobSchema.parse(withTimestamp);
-    } catch (err) {
-        log.warning(`[Router] Validation failed: ${err}`);
-        return;
-    }
-    recordJobExtracted();
-
-    const { isDuplicate, reason } = await isDuplicateJob(clean);
-    if (isDuplicate) {
-        recordJobDeduplicated();
-        log.debug(`[Router] DUPLICATE (${reason}): "${clean.title}" @ "${clean.company}"`);
-        return;
-    }
-
-    const persisted = (await persistWithRetry(clean as unknown as StorableJob)).result;
-    const durable = isDurableOutcome(persisted);
-    if (durable) {
-        recordJobStored();
-        await markJobAsStored(clean);
-    } else {
-        recordJobPersistenceFailed();
-        recordFailure(clean as unknown as StorableJob, persisted, process.env.CRAWL_RUN_ID ?? 'unknown');
-        log.error(`[Router] ✗ ${persisted.outcome} persistence for "${clean.title}": ${persisted.reason ?? ''}`);
-    }
-
-    try {
-        await pushData(clean);
-    } catch (err) {
-        log.error(`[Router] pushData() failed: ${err}`);
-        return;
-    }
-    if (durable) log.info(`[Router] Stored [${clean.source ?? 'unknown'}]: "${clean.title}" @ "${clean.company}"`);
+async function saveJob(raw: Record<string, unknown>, pushData: (data: Record<string, unknown>) => Promise<void>, _log: PlaywrightCrawlingContext_log): Promise<void> {
+    await ingestJob(raw, 'Router', 'headless', pushData);
 }
 
 type PlaywrightCrawlingContext_log = import('crawlee').PlaywrightCrawlingContext['log'];
@@ -211,10 +133,13 @@ router.addHandler('JOB_DETAIL', async ({ page, request, log, pushData }) => {
     await page.waitForSelector(Selectors.exampleBoard.title, { timeout: 5000 }).catch(() => null);
 
     const title = await page.locator(Selectors.exampleBoard.title).first().innerText().catch(() => '');
-    const company = await page.locator(Selectors.exampleBoard.company).first().innerText().catch(() => '');
-    const description = await page.locator('.job-description').first().innerText().catch(() => '');
-    const location = await page.locator('.job-location').first().innerText().catch(() => undefined);
-    const postedDate = await page.locator('.job-posted-date').first().getAttribute('datetime').catch(() => undefined);
+    const company = await page.locator(Selectors.exampleBoard.company)
+        .evaluateAll(elements => elements[0]?.textContent?.trim() || 'Unknown Company');
+    const description = await page.locator('.job-description').first().innerText({ timeout: 5000 }).catch(() => '');
+    const location = await page.locator('.job-location')
+        .evaluateAll(elements => elements[0]?.textContent?.trim() || undefined);
+    const postedDate = await page.locator('.job-posted-date')
+        .evaluateAll(elements => elements[0]?.getAttribute('datetime') || undefined);
     const url = request.loadedUrl ?? request.url;
     const evidence = await readEvidence(page, url);
 

@@ -1,4 +1,4 @@
-import { isPrivateHost } from './livenessChecker.js';
+import { assertPublicDns, isPrivateHost } from './outboundNetwork.js';
 
 type MinimalRoute = {
     request(): {
@@ -108,7 +108,8 @@ export function shouldBlockRequest(
 
 export async function ensureRequestInterception(
     page: MinimalPage,
-    hasPaidProxy: boolean
+    hasPaidProxy: boolean,
+    assertDestination = assertPublicDns
 ): Promise<boolean> {
     const key = page as unknown as object;
 
@@ -119,7 +120,7 @@ export async function ensureRequestInterception(
     routedPages.add(key);
 
     try {
-        await page.route('**/*', (route: MinimalRoute) => {
+        await page.route('**/*', async (route: MinimalRoute) => {
             const requestUrl = route.request().url();
             const resourceType = route.request().resourceType();
 
@@ -127,6 +128,11 @@ export async function ensureRequestInterception(
                 return route.abort();
             }
 
+            try {
+                await assertDestination(requestUrl);
+            } catch {
+                return route.abort();
+            }
             return route.continue();
         });
 

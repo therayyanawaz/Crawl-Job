@@ -9,7 +9,7 @@
  * request, so an allowed host cannot bounce the crawler onto a private one.
  */
 
-import { isPrivateHost } from '../utils/livenessChecker.js';
+import { publicFetch, validatePublicUrl } from '../utils/outboundNetwork.js';
 import { redactText } from '../utils/redact.js';
 import type { ProviderContext } from './_types.js';
 
@@ -29,25 +29,16 @@ export class ResponseTooLargeError extends Error {
 
 /** Validates a target URL: absolute, http(s) only, public host only. */
 export function validateOutboundUrl(raw: string): URL {
-    let parsed: URL;
-    try {
-        parsed = new URL(raw);
-    } catch {
-        throw new Error(`Invalid URL: ${raw}`);
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new Error(`Refusing non-HTTP(S) URL: ${parsed.protocol}`);
-    }
-    if (isPrivateHost(parsed.hostname)) {
-        throw new Error(`SSRF guard blocked request to private network: ${parsed.hostname}`);
-    }
-    return parsed;
+    return validatePublicUrl(raw);
 }
 
 /** Reads at most `limit` bytes; a longer body is an error, not a truncation. */
 export async function readCapped(response: Response, limit = DEFAULT_MAX_BYTES): Promise<string> {
     const declared = Number(response.headers.get('content-length') ?? NaN);
-    if (Number.isFinite(declared) && declared > limit) throw new ResponseTooLargeError(limit);
+    if (Number.isFinite(declared) && declared > limit) {
+        await response.body?.cancel().catch(() => {});
+        throw new ResponseTooLargeError(limit);
+    }
     const body = response.body;
     if (!body) return '';
     const reader = body.getReader();
@@ -69,51 +60,59 @@ export async function readCapped(response: Response, limit = DEFAULT_MAX_BYTES):
 /** SSRF-safe fetch with timeout, redirect blocking, and User-Agent header. */
 export async function fetchWithTimeout(
     url: string,
-    opts: RequestInit & { timeoutMs?: number; maxRedirects?: number; maxBytes?: number } = {}
+    opts: RequestInit & { timeoutMs?: number; maxRedirects?: number; allowHttpErrors?: boolean } = {}
 ): Promise<Response> {
     const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
 
-    try {
-        let current = validateOutboundUrl(url).toString();
-        for (let hop = 0; hop <= maxRedirects; hop++) {
-            const response = await fetch(current, {
-                ...opts,
-                redirect: 'manual',
-                signal: opts.signal ?? controller.signal,
-                headers: {
-                    'User-Agent': DEFAULT_USER_AGENT,
-                    ...((opts.headers ?? {}) as Record<string, string>),
-                },
-            });
+    let current = validateOutboundUrl(url).toString();
+    const headers = new Headers(opts.headers);
+    if (!headers.has('User-Agent')) headers.set('User-Agent', DEFAULT_USER_AGENT);
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+        const response = await publicFetch(current, {
+            ...opts,
+            redirect: 'manual',
+            signal,
+            headers,
+        });
 
-            if (response.status >= 300 && response.status < 400) {
-                const location = response.headers.get('location');
-                if (!location) throw new Error(`HTTP ${response.status} without a Location header`);
-                if (hop === maxRedirects) throw new Error(`too many redirects fetching ${url}`);
-                const next = validateOutboundUrl(new URL(location, current).toString());
-                const previous = new URL(current);
-                if (previous.protocol === 'https:' && next.protocol === 'http:') {
-                    throw new Error(`refusing HTTPS downgrade redirect to ${next.toString()}`);
+        if ([301, 302, 303, 307, 308].includes(response.status)) {
+            if (opts.redirect === 'manual') return response;
+            if (opts.redirect === 'error') {
+                await response.body?.cancel();
+                throw new Error('Provider refused a redirect');
+            }
+            const location = response.headers.get('location');
+            await response.body?.cancel().catch(() => {});
+            if (!location) throw new Error(`HTTP ${response.status} without a Location header`);
+            if (hop === maxRedirects) throw new Error('too many redirects');
+            const next = validateOutboundUrl(new URL(location, current).toString());
+            const previous = new URL(current);
+            if (previous.protocol === 'https:' && next.protocol === 'http:') {
+                throw new Error(`refusing HTTPS downgrade redirect to ${next.toString()}`);
+            }
+            if (previous.origin !== next.origin) {
+                if (opts.body || !['GET', 'HEAD'].includes((opts.method ?? 'GET').toUpperCase())) {
+                    throw new Error('Refusing to redirect a write across origins');
                 }
-                await response.body?.cancel().catch(() => {});
-                current = next.toString();
-                continue;
+                for (const name of [...headers.keys()]) {
+                    if (!['accept', 'accept-language', 'user-agent'].includes(name)) headers.delete(name);
+                }
             }
-
-            if (!response.ok) {
-                const snippet = await readCapped(response, 4096).catch(() => '');
-                throw new Error(`HTTP ${response.status} fetching ${redactText(url)}: ${redactText(snippet.slice(0, 200))}`);
-            }
-
-            return response;
+            current = next.toString();
+            continue;
         }
-        throw new Error(`too many redirects fetching ${url}`);
-    } finally {
-        clearTimeout(timeoutId);
+
+        if (!response.ok && !opts.allowHttpErrors) {
+            const snippet = await readCapped(response, 4096).catch(() => '');
+            throw new Error(`HTTP ${response.status} fetching ${redactText(url)}: ${redactText(snippet.slice(0, 200))}`);
+        }
+
+        return response;
     }
+    throw new Error('too many redirects');
 }
 
 /** Fetch a URL and parse the response as JSON. */

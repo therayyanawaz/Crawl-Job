@@ -264,9 +264,11 @@ export async function renderHtmlToPdf(
 
     html = await inlineLocalFonts(html);
 
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
     try {
-        const page = await browser.newPage();
+        const context = await browser.newContext({ javaScriptEnabled: false, serviceWorkers: 'block', offline: true });
+        await context.route('**/*', route => route.abort());
+        const page = await context.newPage();
 
         await page.setContent(html, {
             waitUntil: 'load',

@@ -67,8 +67,8 @@ git -C "$PROJECT_DIR" branch -f "rollback-backup-$(date -u '+%Y%m%dT%H%M%S')" "$
 
 git -C "$PROJECT_DIR" checkout --force "$TARGET"
 cd "$PROJECT_DIR"
-npm ci --omit=dev --ignore-scripts
-npx tsc
+npm ci --include=dev --ignore-scripts
+npm exec --offline -- tsc
 node dist/utils/preflight.js
 
 sudo systemctl restart "$SERVICE_NAME"

@@ -1,3 +1,5 @@
+import { ingestJob } from './utils/ingestJob.js';
+import { logDedupSummary } from './utils/dedup.js';
 /**
  * src/main.ts
  *
@@ -25,12 +27,10 @@ import { router } from './routes.js';
 import { fetchAllFreeProxies } from './utils/freeProxyFetcher.js';
 import { validateProxies, revalidatePool, ValidatedProxy } from './utils/proxyValidator.js';
 import { initDedupStore, closeDedupStore } from './utils/dedupStore.js';
-import { logDedupSummary } from './utils/dedup.js';
 import {
     initMetrics, closeMetrics, logMetricsSummary,
     recordRequestStarted, recordRequestSuccess, recordRequestFailed,
     recordRateLimitHit, recordProxyFailure,
-    recordJobExtracted, recordJobDeduplicated, recordJobStored, recordJobPersistenceFailed,
 } from './utils/metrics.js';
 import { logHealthReport, writeHealthReport } from './utils/healthCheck.js';
 import { sendAlert, alertOnHealthReport, sendStartupAlert, sendCompletionAlert } from './utils/alerts.js';
@@ -61,16 +61,12 @@ import {
     exportReport,
 } from './utils/rateLimitMonitor.js';
 import { pingDb, closeDb } from './utils/db.js';
-import { countJobsInDb, isDurableOutcome } from './utils/jobStore.js';
-import { persistWithRetry } from './utils/resilientPersist.js';
+import { countJobsInDb } from './utils/jobStore.js';
 import { createLifecycle, EXIT_CODES } from './utils/lifecycle.js';
-import { recordFailure } from './utils/persistenceDeadLetter.js';
 import { acquireSingleWriter } from './utils/runLock.js';
-import type { StorableJob } from './utils/jobStore.js';
 import { runOrchestrator } from './orchestrator.js';
 import { initFileLogger, closeFileLogger, initJsonLogger, closeJsonLogger, logStructured } from './utils/fileLogger.js';
 import { createRunContext } from './utils/runContext.js';
-import { isDuplicateJob, markJobAsStored } from './utils/dedup.js';
 import type { SearchQuery, RawJobListing } from './sources/types.js';
 import { fetchHimalayasRss } from './sources/himalayasRss.js';
 import { initLLM } from './utils/llmSetup.js';
@@ -83,7 +79,6 @@ import {
     getPersistConcurrency,
     getPersistenceQueueStats,
 } from './utils/persistenceQueue.js';
-import { decideHeadlessLaunch } from './utils/headlessDecision.js';
 import 'dotenv/config';
 import { isDirectExecution } from './utils/entrypoint.js';
 import { env } from './config/env.js';
@@ -227,7 +222,7 @@ async function buildProxyPool(): Promise<ValidatedProxy[]> {
             `Only ${validPool.length} proxies found (need ${PROXY_MIN_COUNT}). ` +
             'Add paid proxies to PROXY_URLS or retry later.'
         );
-        process.exit(1);
+        throw new Error('Proxy pool did not meet its configured minimum');
     }
 
     return validPool;
@@ -359,15 +354,14 @@ const maxConcurrency = hasPaidProxy
     const browserPool = playwrightBrowserPool({
         headless: true,
         useFingerprints: true,
+        prePageCreateHooks: [(_id, _controller, options) => { if (options) options.serviceWorkers = 'block'; }],
         launchContext: {
             launchOptions: {
+                chromiumSandbox: true,
                 args: [
                     '--disable-gpu',
                     '--disable-dev-shm-usage',
-                    '--no-sandbox',
-                    '--disable-setuid-sandbox',
                     '--disable-accelerated-2d-canvas',
-                    '--disable-web-security',
                     '--disable-blink-features=AutomationControlled',
                 ],
             },
@@ -442,11 +436,7 @@ const maxConcurrency = hasPaidProxy
 
                 // Resource blocking (idempotent): register request interception once per page.
                 // The route handler includes SSRF protection for sub-resource requests.
-                try {
-                    await ensureRequestInterception(page as any, hasPaidProxy);
-                } catch {
-                    // page.route can fail if context is already closed — safe to ignore
-                }
+                await ensureRequestInterception(page, hasPaidProxy);
 
                 if (!ENABLE_RATE_LIMITING) {
                     markRequestStart(request);
@@ -652,7 +642,12 @@ async function runCrawler() {
     try {
         writerLock = await acquireSingleWriter('crawl');
     } catch (err: any) {
-        log.error(`[Main] ✗ Could not acquire the writer lock: ${err?.message ?? err}`);
+        // pg can throw an AggregateError with an empty message (e.g. no DB
+        // server listening). Surface the inner error so the cause is visible.
+        const cause = err?.errors?.[0]?.message
+            ? `${err.message ? `${err.message} — ` : ''}${err.errors[0].message}`
+            : (err?.message ?? err);
+        log.error(`[Main] ✗ Could not acquire the writer lock: ${cause}`);
         process.exitCode = 3;
         return;
     }
@@ -662,6 +657,25 @@ async function runCrawler() {
         return;
     }
 
+    try {
+        await runWithWriterLock(writerLock, runDeadlineAt);
+    } finally {
+        if (process.stdin.isTTY) {
+            process.stdin.setRawMode(false);
+            process.stdin.pause();
+        }
+        closeMetrics();
+        closeJsonLogger();
+        closeFileLogger();
+        try {
+            await writerLock.release();
+        } finally {
+            await closeDb();
+        }
+    }
+}
+
+async function runWithWriterLock(writerLock: Awaited<ReturnType<typeof acquireSingleWriter>>, runDeadlineAt: number) {
     const ctx = createRunContext();
     process.env.CRAWL_RUN_ID = ctx.runId;
     initJsonLogger(ctx.runId);
@@ -705,6 +719,7 @@ async function runCrawler() {
                 { name: 'drain persistence queue', run: () => drainPersistenceQueue(), timeoutMs: 10000 },
                 { name: 'cleanup domain queue', run: () => cleanupDomainQueue() },
                 { name: 'flush dedup store', run: () => { logDedupSummary(); closeDedupStore(); } },
+                { name: 'release writer lock', run: () => writerLock.release(), timeoutMs: 2000 },
                 { name: 'close database', run: () => closeDb(), timeoutMs: 5000 },
                 {
                     name: 'restore terminal',
@@ -771,7 +786,7 @@ async function runCrawler() {
     if (Number.isFinite(runDeadlineAt)) {
         const remaining = Math.max(0, runDeadlineAt - Date.now());
         const timer = setTimeout(() => {
-            log.warning(`[Main] ⏱ Run deadline reached (${deadlineMs} ms). Draining and exiting.`);
+            log.warning(`[Main] ⏱ Run deadline reached (${new Date(runDeadlineAt).toISOString()}). Draining and exiting.`);
             void shutdown('deadline');
         }, remaining);
         timer.unref();
@@ -814,47 +829,20 @@ async function runCrawler() {
         if (result.status === 'fulfilled' && result.value) {
             const sr = result.value;
             for (const job of sr.jobs) {
-                const record: any = { ...job, scrapedAt: new Date().toISOString() };
-                recordJobExtracted();
-                const { isDuplicate } = await isDuplicateJob(record);
-                if (!isDuplicate) {
-                    try {
-                        const persisted = (await persistWithRetry(record as StorableJob, { deadline: runDeadlineAt })).result;
-                        if (isDurableOutcome(persisted)) {
-                            await markJobAsStored(record);
-                            recordJobStored();
-                            apiJobsCount++;
-                        } else {
-                            recordJobPersistenceFailed();
-                            recordFailure(record as StorableJob, persisted, ctx.runId);
-                            log.error(`[API] ✗ ${persisted.outcome} persistence for "${record.title ?? 'unknown'}": ${persisted.reason ?? ''}`);
-                        }
-                    } catch (err: any) {
-                        recordJobPersistenceFailed();
-                        log.error(`[API] Persistence failed for "${record.title ?? 'unknown'}": ${err?.message ?? err}`);
-                    }
-                } else {
-                    recordJobDeduplicated();
-                }
+                const outcome = await ingestJob({ ...job }, 'Himalayas', 'rss', undefined, runDeadlineAt);
+                if (outcome === 'stored') apiJobsCount++;
             }
             log.info(`[API] ${sr.source}: ${sr.jobs.length} jobs fetched, ${sr.error ? 'ERROR: ' + sr.error : 'OK'}`);
         }
     }
     log.info(`[API] Total API jobs stored: ${apiJobsCount}`);
 
-    // 2. Build proxy pool
-    const validPool = await buildProxyPool();
-    logStructured('info', 'Proxy pool ready', {
-        service: 'proxy',
-        poolSize: validPool.length,
-    });
-    await sendStartupAlert(validPool.length);
-
     log.info(`Search queries: ${queries.map(q => `"${q.keywords}"`).join(', ')}`);
 
     // 3. Run the tiered orchestrator (Google SERP, JSearch, RSS/HTTP sources)
     const runStart = Date.now();
-    const orchestratorResult = await runOrchestrator(queries, hasPaidProxy);
+    const orchestratorResult = await runOrchestrator(queries, hasPaidProxy, apiJobsCount, apiResults.filter(result =>
+        result.status === 'rejected' || Boolean(result.value?.error)).length);
     const orchestratorDuration = Date.now() - runStart;
     logStructured('info', 'Orchestrator completed', {
         service: 'orchestrator',
@@ -863,24 +851,16 @@ async function runCrawler() {
     });
 
     // 4. Run headless Playwright (Cutshort, Foundit, Shine, TimesJobs, Wellfound + optional Indeed/LinkedIn)
-    const preCollectedApiJobs = apiJobsCount + orchestratorResult.jobsCollectedBeforeHeadless;
-    const mainHeadlessDecision = decideHeadlessLaunch(preCollectedApiJobs, env.HEADLESS_SKIP_THRESHOLD);
-    const shouldLaunchHeadless = orchestratorResult.headlessNeeded && mainHeadlessDecision.shouldLaunch;
-
-    if (shouldLaunchHeadless) {
-        if (mainHeadlessDecision.partialCollection) {
-            log.warning(
-                `[Main] Partial API collection (${mainHeadlessDecision.preCollectedJobs}/${mainHeadlessDecision.threshold}). ` +
-                'Launching headless crawl.'
-            );
-        }
-        log.info('\n' + '═'.repeat(60));
+    if (orchestratorResult.headlessNeeded) {
+        const validPool = await buildProxyPool();
+        await sendStartupAlert(validPool.length);
+        log.info('Launching browser crawl: ' + orchestratorResult.headlessReason);
         log.info('  ACTIVATING TIER 2: HEADLESS BROWSER SCRAPING');
         log.info('  Cutshort + Foundit + Shine + TimesJobs + Wellfound via Playwright');
         log.info('═'.repeat(60));
         await runHeadlessCrawler(validPool, hasPaidProxy);
     } else {
-        log.info(`[Main] ✓ Headless skipped: ${mainHeadlessDecision.reason}`);
+        log.info(`[Main] ✓ Headless skipped: ${orchestratorResult.headlessReason}`);
     }
 
     // 7. Cleanup
@@ -920,13 +900,7 @@ async function runCrawler() {
     const { jobsExtracted } = finalReport.snapshot;
     await sendCompletionAlert(jobsExtracted, Math.round((Date.now() - runStart) / 1000));
 
-    // Release the writer lock, then the pool.
-    await writerLock?.release();
-    await closeDb();
-
-    // Close file logger
     closeFileLogger();
-
     log.info('Crawler pipeline completed.');
 }
 
@@ -935,7 +909,6 @@ if (isDirectExecution(import.meta.url)) {
     console.error('[FATAL]', err);
     try {
         await drainPersistenceQueue();
-        await closeDb();
     } catch {
         // no-op
     }

@@ -36,8 +36,8 @@ Use `.env.example` as a ready-to-copy template.
 | `PROXY_URLS` | string | `""` | Comma-separated proxy URLs. |
 | `PROXY_MIN_COUNT` | number | `5` | Required validated proxies before run continues. |
 | `PROXY_REFRESH_INTERVAL_MINUTES` | number | `15` | Pool revalidation interval. |
-| `MIN_JOBS_BEFORE_HEADLESS` | number | `15` | If stored jobs below this threshold, headless activates (unless paid mode already active). |
-| `HEADLESS_SKIP_THRESHOLD` | number | `25` | Skip headless if pre-collected API+HTTP jobs already meet this threshold. |
+| `MIN_JOBS_BEFORE_HEADLESS` | number | `15` | Legacy fallback for the orchestrator threshold when HEADLESS_SKIP_THRESHOLD is unset. |
+| `HEADLESS_SKIP_THRESHOLD` | number | `25` | Skip the browser when stored jobs meet this threshold, unless the browser is forced. A small, successful API collection also skips the browser. |
 | `HEADLESS_MAX_CONCURRENCY` | number | `5` | Upper cap for headless crawler concurrency. |
 | `ENABLE_DOMAIN_RATE_LIMITING` | boolean (unless-false) | `true` | Enable domain queue gate and dynamic delays. |
 | `ENABLE_INDEED` | boolean (strict-true) | `false` | Enable Indeed headless routes and seeds. |

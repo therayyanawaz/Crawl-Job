@@ -499,26 +499,36 @@ export async function restoreArchive(
     }
 
     fs.mkdirSync(targetDir, { recursive: true });
-    await runTar(targetDir, ['-xzf', relativeTarPath(targetDir, archivePath)]);
-
-    // A restore that writes different bytes than the manifest recorded is a
-    // failed restore, however successful tar looked.
-    const problems: string[] = [];
+    const staging = fs.mkdtempSync(path.join(targetDir, '.restore-'));
     const restored: string[] = [];
-    for (const entry of manifest.files) {
-        const name = entry.originalPath.replace(/\\/g, '/').split('/').pop() ?? '';
-        const restoredPath = path.join(targetDir, name);
-        if (!fs.existsSync(restoredPath)) {
-            problems.push(`${name} was not restored`);
-            continue;
+    try {
+        const archiveArg = relativeTarPath(staging, archivePath);
+        const listing = await runTar(staging, ['-tvzf', archiveArg]);
+        const members = listing.stdout.trim().split(/\r?\n/).filter(Boolean);
+        if (members.length !== plan.files.length || members.some(line => !line.startsWith('-'))) {
+            throw new Error('Restore requires one regular archive member per expected file');
         }
-        if (entry.sha256 && sha256File(restoredPath) !== entry.sha256) {
-            problems.push(`${name} does not match its recorded checksum`);
-            continue;
+        await runTar(staging, ['-xzf', archiveArg]);
+        if (fs.readdirSync(staging).length !== plan.files.length) throw new Error("Unexpected staged files");
+        for (const [index, entry] of manifest.files.entries()) {
+            const name = plan.files[index].name;
+            const staged = path.join(staging, name);
+            if (!fs.lstatSync(staged).isFile() || (entry.sha256 && sha256File(staged) !== entry.sha256)) {
+                throw new Error(name + " failed restore verification");
+            }
         }
-        restored.push(name);
+        for (const { name } of plan.files) {
+            fs.linkSync(path.join(staging, name), path.join(targetDir, name));
+            restored.push(name);
+        }
+        return { ok: true, archivePath, targetDir, restored, refused: null, problems: [] };
+    } catch (error) {
+        for (const name of restored) fs.unlinkSync(path.join(targetDir, name));
+        const reason = error instanceof Error ? error.message : String(error);
+        return { ok: false, archivePath, targetDir, restored: [], refused: reason, problems: [reason] };
+    } finally {
+        fs.rmSync(staging, { recursive: true, force: true });
     }
-    return { ok: problems.length === 0, archivePath, targetDir, restored, refused: null, problems };
 }
 
 /**

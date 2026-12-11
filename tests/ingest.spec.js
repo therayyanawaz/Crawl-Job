@@ -5,7 +5,19 @@
 
 import { SkipError } from './harness.mjs';
 
-const configured = process.env.PGHOST === '127.0.0.1' && process.env.PGPORT === '55432';
+function hasScratchDatabase() {
+    if (process.env.CRAWL_JOB_TEST_DB !== '1') return false;
+    try {
+        const url = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
+        const host = url?.hostname ?? process.env.PGHOST;
+        const database = url ? decodeURIComponent(url.pathname.slice(1)) : process.env.PGDATABASE;
+        return host === '127.0.0.1' && ['crawl_job_test', 'crawl_job_ci'].includes(database);
+    } catch {
+        return false;
+    }
+}
+
+const configured = hasScratchDatabase();
 
 function job(overrides = {}) {
     return {
@@ -22,7 +34,7 @@ function job(overrides = {}) {
 async function withDb(fn) {
     const store = await import('../dist/utils/jobStore.js');
     const db = await import('../dist/utils/db.js');
-    if (!configured) throw new SkipError('scratch PostgreSQL not configured (PGHOST/PGPORT)');
+    if (!configured) throw new SkipError('set CRAWL_JOB_TEST_DB=1 with a dedicated loopback test database');
     await db.query("DELETE FROM jobs WHERE source = 'fixture'");
     await fn(store, db);
 }

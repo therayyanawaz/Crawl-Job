@@ -135,7 +135,7 @@ function loadProfile(): CandidateProfile {
     }
 
     // Read cv.md for the full resume
-    const cvText = readOptional(CV_FILE, 'cv.md');
+    const cvText = process.env.JD_EVALUATOR_SHARE_CV === 'true' ? readOptional(CV_FILE, 'cv.md') : '';
     if (cvText) profile.narrative = cvText;
 
     return profile;
@@ -145,18 +145,13 @@ function loadProfile(): CandidateProfile {
 
 function buildSystemPrompt(profile: CandidateProfile): string {
     const profileSection = [
-        profile.name ? `Name: ${profile.name}` : '',
-        profile.email ? `Email: ${profile.email}` : '',
-        profile.phone ? `Phone: ${profile.phone}` : '',
         profile.location ? `Location: ${profile.location}` : '',
-        profile.linkedin ? `LinkedIn: ${profile.linkedin}` : '',
-        profile.portfolio ? `Portfolio: ${profile.portfolio}` : '',
-        profile.github ? `GitHub: ${profile.github}` : '',
         profile.targetRoles.length > 0 ? `Target roles: ${profile.targetRoles.join(', ')}` : '',
         profile.compensation ? `Compensation target: ${profile.compensation}` : '',
     ].filter(Boolean).join('\n');
 
-    const cvSection = profile.narrative || '[No CV provided. Rely on profile.yml fields above.]';
+    const cvSection = (process.env.JD_EVALUATOR_SHARE_CV === 'true' && profile.narrative) ||
+        '[CV sharing is disabled or no CV was provided. Use the profile fields above.]';
 
     return `You are an expert job search strategist and career advisor. Evaluate the provided Job Description against the candidate's profile using the structured A–G methodology below.
 

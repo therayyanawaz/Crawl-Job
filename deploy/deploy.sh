@@ -133,7 +133,7 @@ fi
 
 step "3. npm install"
 
-"$NPM" ci --omit=dev 2>&1 | tee -a "$LOG_FILE"
+"$NPM" ci --include=dev --ignore-scripts 2>&1 | tee -a "$LOG_FILE"
 # npm ci is faster and stricter than npm install —
 # it uses package-lock.json exactly and cleans node_modules first.
 
@@ -145,12 +145,12 @@ step "4. TypeScript build"
 
 # Run type-checking first (fast, catches errors before generating output)
 info "Type-checking…"
-"$NPX" tsc --noEmit 2>&1 | tee -a "$LOG_FILE" \
+"$NPM" exec --offline -- tsc --noEmit 2>&1 | tee -a "$LOG_FILE" \
     || error "TypeScript type errors found. Fix errors in src/ before deploying."
 
 # Full compilation to ./dist
 info "Compiling to dist/…"
-"$NPX" tsc 2>&1 | tee -a "$LOG_FILE" \
+"$NPM" exec --offline -- tsc 2>&1 | tee -a "$LOG_FILE" \
     || error "TypeScript compilation failed. Previous dist/ backup preserved."
 
 success "Compiled to dist/."

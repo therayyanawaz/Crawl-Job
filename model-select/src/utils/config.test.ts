@@ -1,6 +1,9 @@
 import { createCipheriv, scryptSync } from "node:crypto";
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { decryptValue, encryptValue } from "./config.js";
+
+beforeEach(() => vi.stubEnv("MODEL_SELECT_FILE_PASSPHRASE", "fixture-only-passphrase"));
+afterEach(() => vi.unstubAllEnvs());
 
 describe("encrypt/decrypt", () => {
   it("roundtrip preserves original value", () => {
@@ -29,7 +32,7 @@ describe("W15 sealed key storage", () => {
     const b = encryptValue("sk-same-value");
     const saltA = a.split(":")[1];
     const saltB = b.split(":")[1];
-    expect(a.startsWith("v2:")).toBe(true);
+    expect(a.startsWith("v3:")).toBe(true);
     expect(saltA).not.toBe(saltB);
     expect(a.split(":")).toHaveLength(5);
   });

@@ -1,9 +1,19 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { devNull, tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { SkipError } from './harness.mjs';
+// The dedup fixtures clear their store. Choose a scratch directory before
+// importing the harness, which resolves its storage paths at import time.
+process.env.DOTENV_CONFIG_PATH ??= devNull;
+if (!process.env.CRAWLEE_STORAGE_DIR) {
+    const scratch = mkdtempSync(join(tmpdir(), 'crawl-job-tests-'));
+    process.env.CRAWLEE_STORAGE_DIR = scratch;
+    process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
+}
+
+const { SkipError } = await import('./harness.mjs');
 
 export { SkipError };
 

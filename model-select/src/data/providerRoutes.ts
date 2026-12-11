@@ -91,7 +91,7 @@ const LOCAL_OVERRIDES: Record<string, Partial<ProviderRoute> & { authEnvVar?: st
   moonshot: { baseUrl: "https://api.moonshot.ai/v1" },
   "kimi-coding": { baseUrl: "https://api.moonshot.ai/v1" },
   "kimi-coding-cn": { baseUrl: "https://api.moonshot.cn/v1" },
-  xai: { baseUrl: "https://api.x.ai/v1" },
+  xai: { baseUrl: "https://api.x.ai/v1", apiFormat: "openai" },
   // xAI OAuth is external browser sign-in (no API key route here):
   // catalog-only, so the runtime fails closed.
   "xai-oauth": { baseUrl: "https://cli-chat-proxy.grok.com/v1", authHeader: "Authorization", extraHeaders: { "X-XAI-Token-Auth": "xai-grok-cli", "x-authenticateresponse": "authenticate-response", "x-grok-client-mode": "headless", "x-grok-client-version": "1.0.67", "x-grok-client-identifier": "grok-shell" }, authEnvVar: null },
@@ -108,7 +108,6 @@ const LOCAL_OVERRIDES: Record<string, Partial<ProviderRoute> & { authEnvVar?: st
   // chat completions until a Responses-API transport exists for API keys.
   "meta-ai": { apiFormat: "openai" },
   router: { apiFormat: "openai" },
-  xai: { apiFormat: "openai" },
   "tencent-tokenhub": { authEnvVar: "TOKENHUB_API_KEY" },
   "opencode-go": { baseUrl: "https://opencode.ai/zen/go/v1" },
   "qwen-oauth": { baseUrl: "https://portal.qwen.ai/v1", authHeader: "Authorization", authEnvVar: null },
@@ -224,7 +223,7 @@ function pickKeyEnvVars(profile: HermesProviderProfile | null): string[] {
   return keys.length > 0 ? keys : vars;
 }
 
-function apiFormatFor(slug: string, profile: HermesProviderProfile | null): ProviderRoute["apiFormat"] {
+function apiFormatFor(profile: HermesProviderProfile | null): ProviderRoute["apiFormat"] {
   const mode = profile?.api_mode ?? "";
   if (mode === "anthropic_messages") return "anthropic";
   if (mode === "bedrock_converse") return "anthropic";
@@ -237,7 +236,7 @@ function buildRoute(slug: string): ProviderRoute {
   const override = LOCAL_OVERRIDES[slug] ?? {};
   const localProviderId = override.localProviderId ?? slug;
   const baseUrl = override.baseUrl ?? profile?.base_url ?? "";
-  const apiFormat = override.apiFormat ?? apiFormatFor(slug, profile);
+  const apiFormat = override.apiFormat ?? apiFormatFor(profile);
   const authHeader =
     override.authHeader !== undefined
       ? override.authHeader
