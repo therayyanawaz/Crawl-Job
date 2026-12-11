@@ -65,7 +65,8 @@ tests.push({
             let polls = 0;
             const { fetchImpl } = fakeFetchOf([
                 ['/oauth/code', () => json({
-                    user_code: 'MINI-CODE', verification_uri: 'https://api.minimax.io/oauth',
+                    user_code: 'MINI-CODE',
+                    verification_uri: 'https://platform.minimax.io/oauth-authorize?user_code=MINI-CODE&client=OpenClaw',
                     expired_in: 600, interval: 1,
                 })],
                 ['/oauth/token', () => {

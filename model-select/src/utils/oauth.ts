@@ -266,8 +266,11 @@ export async function loginMinimaxDevice(options: MinimaxLoginOptions = {}): Pro
   }, fetchImpl);
   const data = await jsonBody(res);
   if (!res.ok || !data?.user_code) throw new Error(`MiniMax device-code request failed (HTTP ${res.status})`);
-  const url = String(data.verification_uri ?? `${portal}/oauth`);
+  // The server sends the real page (platform.minimax.io/oauth-authorize?...);
+  // the bare /oauth path on the API host is a 404, so never fall back to it.
+  const fallbackPage = region === "cn" ? "https://platform.minimaxi.com/oauth-authorize" : "https://platform.minimax.io/oauth-authorize";
   const userCode = String(data.user_code);
+  const url = String(data.verification_uri ?? `${fallbackPage}?user_code=${encodeURIComponent(userCode)}`);
   const expiresIn = Math.max(60, Number(data.expired_in ?? data.expires_in ?? 600));
   // Hermes reads `interval` as milliseconds here.
   const intervalMsRaw = data.interval !== undefined && data.interval !== null ? Number(data.interval) : null;
