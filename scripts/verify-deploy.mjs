@@ -165,6 +165,30 @@ check('deployment files are valid text', () => {
     }
 });
 
+check('deployment files use LF line endings', () => {
+    // Bash on Linux fails on a CRLF script (`$'\r': command not found`,
+    // `set: pipefail\r`), and systemd/Docker expect LF too. Git with
+    // core.autocrlf=true writes CRLF into the working tree on Windows, so
+    // .gitattributes pins these files to LF; this check keeps them there.
+    const lfFiles = [
+        'deploy/crawl-job.service', 'deploy/crawl-job.timer',
+        'deploy/deploy.sh', 'deploy/rollback.sh', 'deploy/setup.sh',
+        'scripts/setup-ollama.sh', 'scripts/setup-server.sh',
+        'Dockerfile', 'docker-compose.yml', '.nvmrc',
+    ];
+    const attributes = read('.gitattributes') ?? '';
+    if (!attributes.includes('eol=lf')) {
+        throw new Error('.gitattributes does not pin LF line endings (eol=lf) for the deployment files');
+    }
+    for (const rel of lfFiles) {
+        const text = read(rel);
+        if (text === null) throw new Error(`${rel} is missing`);
+        if (text.includes('\r')) {
+            throw new Error(`${rel} contains CR characters (CRLF line endings); Bash and systemd on Linux reject them — keep LF (see .gitattributes)`);
+        }
+    }
+});
+
 const asJson = process.argv.includes('--json');
 if (asJson) {
     console.log(JSON.stringify({ ok: problems.length === 0, checked: checked.length, problems }, null, 2));

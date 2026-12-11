@@ -26,12 +26,14 @@ tests.push({
             cpSync(rel, path.join(dir, rel));
         }
         mkdirSync(path.join(dir, 'deploy'));
-        for (const rel of ['crawl-job.service', 'crawl-job.timer', 'deploy.sh', 'rollback.sh']) {
+        for (const rel of ['crawl-job.service', 'crawl-job.timer', 'deploy.sh', 'rollback.sh', 'setup.sh']) {
             cpSync(path.join('deploy', rel), path.join(dir, 'deploy', rel));
         }
         mkdirSync(path.join(dir, 'scripts'));
         cpSync('scripts/verify-deploy.mjs', path.join(dir, 'scripts', 'verify-deploy.mjs'));
         cpSync('scripts/setup-server.sh', path.join(dir, 'scripts', 'setup-server.sh'));
+        cpSync('scripts/setup-ollama.sh', path.join(dir, 'scripts', 'setup-ollama.sh'));
+        cpSync('.gitattributes', path.join(dir, '.gitattributes'));
         mkdirSync(path.join(dir, 'src'));
         writeFileSync(path.join(dir, 'src', 'healthcheck.ts'), '// placeholder');
 
@@ -57,11 +59,13 @@ tests.push({
                 cpSync(rel, path.join(dir, rel));
             }
             mkdirSync(path.join(dir, 'deploy'));
-            for (const rel of ['crawl-job.service', 'crawl-job.timer', 'deploy.sh', 'rollback.sh']) {
+            for (const rel of ['crawl-job.service', 'crawl-job.timer', 'deploy.sh', 'rollback.sh', 'setup.sh']) {
                 cpSync(path.join('deploy', rel), path.join(dir, 'deploy', rel));
             }
             mkdirSync(path.join(dir, 'scripts'));
             cpSync('scripts/verify-deploy.mjs', path.join(dir, 'scripts', 'verify-deploy.mjs'));
+            cpSync('scripts/setup-ollama.sh', path.join(dir, 'scripts', 'setup-ollama.sh'));
+            cpSync('.gitattributes', path.join(dir, '.gitattributes'));
             const scriptPath = path.join(dir, 'scripts', 'setup-server.sh');
             writeFileSync(scriptPath, mutate(readFileSync('scripts/setup-server.sh', 'utf8')));
             mkdirSync(path.join(dir, 'src'));

@@ -1,0 +1,13 @@
+# Shell scripts and Linux deployment files must keep LF line endings.
+# Bash, systemd, Docker and NodeSource tarballs expect LF: a CRLF script
+# fails on Linux ("$'\r': command not found", "set: pipefail\r"). The
+# repository already stores these files with LF; without this rule a
+# checkout with core.autocrlf=true (the Git for Windows default) rewrites
+# them to CRLF in the working tree, and a clone on the server then breaks.
+# deploy:check (scripts/verify-deploy.mjs) fails if CRLF returns.
+*.sh text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+.nvmrc text eol=lf
