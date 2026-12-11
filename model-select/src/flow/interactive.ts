@@ -143,7 +143,7 @@ async function runCustomFlow(profile: string): Promise<CustomFlowResult> {
         }
       },
       {
-        type: "list",
+        type: "select",
         name: "apiStyle",
         message: "Which request style does your server use?",
         choices: [
@@ -439,7 +439,7 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
             use: "Use environment variable" | "Enter a different key";
           }>([
             {
-              type: "list",
+              type: "select",
               name: "use",
               message: "Use this environment variable key or enter a different one?",
               choices: ["Use environment variable", "Enter a different key"]
@@ -480,7 +480,7 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
 
             const existingKeyAction = await inquirer.prompt<{ keyAction: "Use existing" | "Replace" }>([
               {
-                type: "list",
+                type: "select",
                 name: "keyAction",
                 message: "Do you want to use the existing key or replace it?",
                 choices: ["Use existing", "Replace"]
@@ -626,7 +626,7 @@ export async function runInteractiveFlow(profile = "default"): Promise<void> {
 
       const nextActionAnswer = await inquirer.prompt<{ nextAction: NextAction }>([
         {
-          type: "list",
+          type: "select",
           name: "nextAction",
           message: "What would you like to do next?",
           choices: [

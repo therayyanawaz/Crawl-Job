@@ -89,7 +89,7 @@ export async function runModelsPickCommand(options: ModelsCommandOptions = {}): 
   const manualValue = "__manual__";
   const answer = await inquirer.prompt<{ model: string }>([
     {
-      type: "list",
+      type: "select",
       name: "model",
       message: "Select a model:",
       choices: [
