@@ -53,13 +53,18 @@ async function fetchGreenhouseJobs(
         redirect: 'error', // SSRF: never follow redirects
     } as any);
 
+    if (!Array.isArray(data?.jobs)) {
+        throw new Error('Greenhouse response did not contain a jobs array');
+    }
+
     const jobs: Job[] = [];
-    const rawJobs: any[] = data.jobs ?? [];
+    const rawJobs = data.jobs;
 
     for (const j of rawJobs) {
-        const title: string | undefined = j.title;
-        const absoluteUrl: string | undefined = j.absolute_url;
-        if (!title || !absoluteUrl) continue;
+        const title = j?.title;
+        const absoluteUrl = j?.absolute_url;
+        if (typeof title !== 'string' || !title.trim()
+            || typeof absoluteUrl !== 'string' || !absoluteUrl.trim()) continue;
 
         // Greenhouse returns location as {name}; offices are a fallback only.
         const locationName: string | undefined = j.location?.name;
@@ -87,6 +92,10 @@ async function fetchGreenhouseJobs(
             updatedAt: parseIsoDateOrMs(j.updated_at),
             source: 'greenhouse',
         });
+    }
+
+    if (rawJobs.length > 0 && jobs.length === 0) {
+        throw new Error('Greenhouse response contained jobs but none had a usable title and URL');
     }
 
     return jobs;

@@ -111,7 +111,7 @@ For implementation detail and known limits, see [Architecture](docs/ARCHITECTURE
 | Browser routes | Cutshort, Foundit, Shine, TimesJobs, Wellfound | Requires Chromium and depends on current site markup. |
 | Optional browser routes | Indeed, LinkedIn | Disabled unless enabled explicitly. |
 
-Additional provider modules include Arbeitsagentur, Glints, JobStreet, and SolidJobs. Live availability and access rules vary by site. The [capability register](docs/CAPABILITIES.md) records what is fixture-tested and where live verification is still needed.
+Additional provider modules include Arbeitsagentur, Glints, JobStreet, and SolidJobs. Live availability and access rules vary by site. The [capability register](docs/CAPABILITIES.md) records what is fixture-tested and where live verification is still needed. See [provider verification](docs/PROVIDER_VERIFICATION.md) for dated Greenhouse and Lever checks.
 
 ## Quick start
 

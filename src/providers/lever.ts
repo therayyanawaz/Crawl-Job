@@ -77,12 +77,15 @@ async function fetchLeverJobs(
 ): Promise<Job[]> {
     const jobs = await ctx.fetchJson(apiUrl);
 
-    if (!Array.isArray(jobs)) return [];
+    if (!Array.isArray(jobs)) {
+        throw new Error('Lever response was not an array of postings');
+    }
 
     const result: Job[] = [];
 
     for (const j of jobs) {
-        if (!j?.text || !j?.hostedUrl) continue;
+        if (typeof j?.text !== 'string' || !j.text.trim()
+            || typeof j?.hostedUrl !== 'string' || !j.hostedUrl.trim()) continue;
 
         const { description, format } = buildDescription(j);
         const categories = j.categories ?? {};
@@ -107,6 +110,10 @@ async function fetchLeverJobs(
             jobType: typeof categories.commitment === 'string' ? categories.commitment : undefined,
             source: 'lever',
         });
+    }
+
+    if (jobs.length > 0 && result.length === 0) {
+        throw new Error('Lever response contained postings but none had a usable title and URL');
     }
 
     return result;
