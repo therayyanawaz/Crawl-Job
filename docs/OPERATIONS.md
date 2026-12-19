@@ -328,8 +328,13 @@ it between writers that do not use the same lock.
   does not match the sealed manifest and the actual local file size and
   checksum. The receipt must also match the configured S3 bucket, object key,
   and canonical endpoint, including any custom path prefix or default AWS region.
-  Older receipts do not prove both the verified bytes and destination, so cleanup
-  retains them. Endpoint credentials, queries and fragments are not supported.
+  A new backup is a pair: the `.tar.gz` and a sibling `.manifest.json`.
+  A fresh upload first rehearses the restore in a temporary directory. Both
+  remote objects must verify before the local receipt is created. During upload,
+  allow temporary disk space for the staged archive plus its restored data. Cloud retention
+  requires a version 3 receipt for both objects and leaves archive-only version 2
+  backups and their local manifests in place; those held backups do not prevent
+  newer archives from being uploaded. Endpoint credentials, queries and fragments are not supported.
 - a partial, stale, or legacy receipt requires operator verification. Keep the
   local copy; the uploader will not overwrite the previous object to repair it
   automatically. A matching receipt is evidence from upload time, not a live
@@ -337,6 +342,15 @@ it between writers that do not use the same lock.
 - if uploading or verifying a backup fails, a full maintenance run skips
   cleanup and exits nonzero. Local-only retention is unchanged when cloud
   upload is disabled.
+
+### Restore from an existing cloud backup
+
+Download the archive **and its matching manifest** to the same isolated
+directory, retaining the filenames. Confirm both against your backup provenance,
+then run `node dist/maintenance.js archive:restore <archive.tar.gz> --to <empty-restore-dir> --dry-run`.
+If the preview verifies, repeat without `--dry-run` and check the recovered
+shards before promoting them. Do not treat a missing manifest or an archive-only
+receipt as evidence of recoverability.
 
 ## 12. Safe Change Management
 
