@@ -142,6 +142,8 @@ npx playwright install chromium
 
 On Linux, Playwright can install required operating-system packages with <code>npx playwright install --with-deps chromium</code>.
 
+To check the built installation before configuring external services, run <code>npm run build</code> and <code>npm run preflight</code>.
+
 ### 2. Create the environment file
 
 ~~~bash
@@ -271,7 +273,7 @@ The evaluator omits CV contact details by default. Set <code>JD_EVALUATOR_SHARE_
 | <code>npm test</code> | Build and run the root test suite. |
 | <code>npm run test:fast</code> | Run tests against the current build. |
 | <code>npm run test:live</code> | Run opt-in live tests; external services may be contacted. |
-| <code>npm run preflight</code> | Check a built installation and runtime prerequisites. |
+| <code>npm run preflight</code> | Check Node, dependency resolution, and built command files without contacting external services. |
 | <code>npm run docs:check</code> | Check capability docs against the source registry. |
 | <code>npm run deploy:check</code> | Check deployment assumptions and assets. |
 
@@ -294,6 +296,8 @@ npm run export
 npm run doctor
 npm run monitor:json
 ~~~
+
+<code>npm run db:migrate:check</code> checks PostgreSQL connectivity only (exit 0 if reachable, 1 if not). To inspect the migration ledger without changing it, run <code>npm run db:migrate -- --check</code>: 0 means current, 1 means it could not be inspected, 2 means migration drift, and 3 means migrations are pending. It checks the ledger, not every table or row.
 
 Preview archival and cleanup before applying maintenance:
 

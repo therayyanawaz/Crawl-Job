@@ -229,14 +229,11 @@ fi
 # Record the commit that is known to work, so a later deploy has somewhere to
 # return to. Written to a temp file and renamed: a half-written marker would
 # point a rollback at a release that was never verified.
-MARKER_DIR="${PROJECT_DIR}/storage/deploy"
-mkdir -p "$MARKER_DIR"
-CURRENT_COMMIT=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)
-PREVIOUS_COMMIT=$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1] + '/last-known-good.json','utf8')).commit)}catch{console.log('')}" "$MARKER_DIR" 2>/dev/null || echo "")
-printf '{\n  "commit": "%s",\n  "previousCommit": "%s",\n  "verifiedAt": "%s",\n  "nodeVersion": "%s",\n  "deployedBy": "%s"\n}\n' \
-    "$CURRENT_COMMIT" "$PREVIOUS_COMMIT" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(node --version)" "$(whoami)" \
-    > "${MARKER_DIR}/last-known-good.json.tmp"
-mv "${MARKER_DIR}/last-known-good.json.tmp" "${MARKER_DIR}/last-known-good.json"
+MARKER="${PROJECT_DIR}/storage/deploy/last-known-good.json"
+CURRENT_COMMIT=$(git -C "$PROJECT_DIR" rev-parse --verify HEAD)
+"$NODE" "${PROJECT_DIR}/deploy/release-marker.mjs" deploy \
+    "$MARKER" "$CURRENT_COMMIT" "$("$NODE" --version)" "$(whoami)" \
+    || error "Health passed on $CURRENT_COMMIT, but the release marker could not be recorded."
 info "Recorded last known good commit: ${CURRENT_COMMIT}"
 
 # ─── Step 8: Summary ──────────────────────────────────────────────────────────

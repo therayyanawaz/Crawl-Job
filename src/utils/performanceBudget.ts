@@ -28,6 +28,12 @@ export interface KpiBudget {
     samples: number;
 }
 
+export interface MeasurementWorkload {
+    /** Change this identifier when the generated input or measured stages change. */
+    kind: string;
+    iterations: number;
+}
+
 export interface PerformanceBaseline {
     version: 1;
     generatedAt: string;
@@ -39,6 +45,8 @@ export interface PerformanceBaseline {
         cpus: number | null;
         note: string;
     };
+    /** Optional only for older baseline files, which cannot be compared. */
+    workload?: MeasurementWorkload;
     budgets: KpiBudget[];
     refresh: string;
 }
@@ -138,6 +146,74 @@ export function evaluateBudgets(
         }
         return { metric: budget.metric, value, warn: budget.warn, breach: budget.breach, status: 'ok', note: 'within the measured range' };
     });
+}
+
+interface MeasuredRunContext {
+    environment: PerformanceBaseline['environment'];
+    workload: MeasurementWorkload;
+}
+
+function referenceProblem(
+    baseline: PerformanceBaseline | null,
+    context: MeasuredRunContext,
+    generatedAt: string | null,
+): string | null {
+    if (!baseline) return 'no readable saved performance baseline';
+    if (baseline.provenance !== 'measured') return 'saved baseline does not have measured provenance';
+    if (!generatedAt) return 'saved baseline does not have a valid measurement date';
+    const previous = baseline.environment;
+    const current = context.environment;
+    if (!previous || typeof previous.platform !== 'string' || typeof previous.nodeVersion !== 'string'
+        || !Number.isSafeInteger(previous.cpus) || (previous.cpus ?? 0) <= 0
+        || previous.platform !== current.platform || previous.nodeVersion !== current.nodeVersion
+        || previous.cpus !== current.cpus) {
+        return 'saved baseline platform, Node version or CPU count is missing or differs';
+    }
+    const workload = baseline.workload;
+    if (!workload || !Number.isSafeInteger(workload.iterations) || workload.iterations <= 0
+        || typeof workload.kind !== 'string' || !workload.kind
+        || workload.kind !== context.workload.kind || workload.iterations !== context.workload.iterations) {
+        return 'saved baseline workload recipe or iteration count is missing or differs';
+    }
+    return null;
+}
+
+function usableMeasuredBudget(budget: KpiBudget, direction: BudgetDirection): boolean {
+    return budget.direction === direction
+        && Number.isSafeInteger(budget.samples) && budget.samples > 0
+        && typeof budget.basis === 'string' && budget.basis.trim().length > 0
+        && typeof budget.warn === 'number' && Number.isFinite(budget.warn) && budget.warn >= 0
+        && typeof budget.breach === 'number' && Number.isFinite(budget.breach) && budget.breach >= 0
+        && (direction === 'lower_is_better' ? budget.warn <= budget.breach : budget.warn >= budget.breach)
+        && (!budget.metric.endsWith('Pct') || (budget.warn <= 100 && budget.breach <= 100));
+}
+
+/** Grade the current run only against saved, comparable measured thresholds. */
+export function compareMeasuredBudgets(
+    kpi: Record<string, number | null | undefined>,
+    metrics: Record<string, BudgetDirection>,
+    baseline: PerformanceBaseline | null,
+    context: MeasuredRunContext,
+) {
+    const stamp = baseline?.generatedAt;
+    const baselineGeneratedAt = typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : null;
+    const problem = referenceProblem(baseline, context, baselineGeneratedAt);
+    const saved = !problem && Array.isArray(baseline?.budgets) ? baseline.budgets : [];
+    const budgets: KpiBudget[] = Object.entries(metrics).map(([metric, direction]) => {
+        const matches = saved.filter((budget) => budget?.metric === metric);
+        if (matches.length === 1 && usableMeasuredBudget(matches[0], direction)) return matches[0];
+        return {
+            metric, direction, warn: null, breach: null, samples: 0,
+            basis: problem ?? 'no usable unique saved budget for this metric',
+        };
+    });
+    const reason = problem ?? (budgets.some((budget) => budget.warn !== null)
+        ? null : 'saved baseline contains no usable matching budgets');
+    return {
+        comparison: { status: reason ? 'unavailable' as const : 'compared' as const, baselineGeneratedAt, reason },
+        budgets,
+        verdicts: evaluateBudgets(kpi, budgets),
+    };
 }
 
 export function loadBaseline(filePath: string): PerformanceBaseline | null {

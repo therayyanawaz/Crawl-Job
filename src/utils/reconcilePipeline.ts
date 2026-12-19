@@ -30,11 +30,13 @@
  *   CRAWL_JOB_REPORTS_DIR    — path to reports/ directory (default: reports/)
  */
 
-import { readFileSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { crossStoreCheck } from './operationPlan.js';
 import { archivesRoot } from './statePaths.js';
 import { writeFileAtomicSync } from './scanCommit.js';
+import { randomUUID } from 'node:crypto';
+import { trackerEntry, withTrackerWriteLock } from './trackerWriteLock.js';
 
 // ─── Paths ───────────────────────────────────────────────────────────────────
 
@@ -298,6 +300,33 @@ function countPendientes(out: string[]): number {
     return n;
 }
 
+function prepareReconciliation(stateFile: string, pipelineFile: string, write: boolean) {
+    const prepare = (pipeline: string) => {
+        const result = reconcilePipeline(stateFile, pipeline);
+        const out = result?.moved.length ? rebuildPipeline(result) : [];
+        let backup: string | undefined;
+        if (write && result?.moved.length) {
+            const original = readFileSync(pipeline);
+            backup = pipeline + '.pre-reconcile.bak';
+            try {
+                writeFileAtomicSync(backup, original, { exclusive: true });
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+                backup = pipeline + '.pre-reconcile.' + randomUUID() + '.bak';
+                writeFileAtomicSync(backup, original, { exclusive: true });
+            }
+            writeFileAtomicSync(pipeline, out.join('\n'));
+        }
+        return { result, out, backup };
+    };
+    if (!write) return prepare(pipelineFile);
+    if (!trackerEntry(pipelineFile)) {
+        console.log('No pipeline.md found — nothing to reconcile.');
+        return { result: null, out: [], backup: undefined };
+    }
+    return withTrackerWriteLock(pipelineFile, prepare);
+}
+
 // ─── CLI entry point (tracker reconcile) ─────────────────────────────────────
 
 export async function reconcileTracker(args: string[] = []): Promise<void> {
@@ -314,8 +343,8 @@ export async function reconcileTracker(args: string[] = []): Promise<void> {
 
     console.log('=== Reconcile pipeline.md ===');
 
-    const result = reconcilePipeline(stateFile, pipelineFile);
-    if (!result) process.exit(0);
+    const { result, out, backup } = prepareReconciliation(stateFile, pipelineFile, !DRY_RUN);
+    if (!result) return;
 
     const { moved, skippedNoReport } = result;
 
@@ -325,10 +354,9 @@ export async function reconcileTracker(args: string[] = []): Promise<void> {
 
     if (moved.length === 0) {
         console.log('✅ pipeline.md already in sync — nothing to reconcile.');
-        process.exit(0);
+        return;
     }
 
-    const out = rebuildPipeline(result);
     const newPendCount = countPendientes(out);
 
     const realMoves = moved.filter(m => !m.dup);
@@ -340,13 +368,10 @@ export async function reconcileTracker(args: string[] = []): Promise<void> {
 
     if (DRY_RUN) {
         console.log('(dry-run — no changes written)');
-        process.exit(0);
+        return;
     }
 
-    const newContent = out.join('\n');
-    copyFileSync(pipelineFile, `${pipelineFile}.pre-reconcile.bak`);
-    writeFileAtomicSync(pipelineFile, newContent);
-    console.log(`✅ pipeline.md updated (backup: ${pipelineFile}.pre-reconcile.bak)`);
+    console.log(`✅ pipeline.md updated (backup: ${backup})`);
 }
 
 // ─── Storage-level data consistency check (used by maintenance.ts) ───────────
@@ -377,9 +402,8 @@ interface VerifyReport {
  * not modify any files unless fixMode is true.
  */
 /**
- * Local archives against the backup each manifest claims. A manifest with no
- * uploadedAt means the archive has no remote copy, which is reported rather
- * than assumed away.
+ * Local archive sizes against historical claims in manifests, not live cloud objects. No
+ * uploadedAt means there is no local upload claim; it does not prove a remote copy is absent.
  */
 function archiveParityCheck(): VerifyCheck {
     if (!existsSync(ARCHIVES_ROOT)) {
@@ -410,7 +434,7 @@ function archiveParityCheck(): VerifyCheck {
         return {
             name: 'Archive backup parity',
             status: 'pass',
-            message: `${parity.localCount} local archive(s), all backed up and matching.`,
+            message: `${parity.localCount} local archive(s), all match local upload metadata; cloud availability and restore manifests were not checked.`,
         };
     }
     const counts = parity.mismatches.reduce<Record<string, number>>((acc, m) => {
@@ -421,7 +445,7 @@ function archiveParityCheck(): VerifyCheck {
     return {
         name: 'Archive backup parity',
         status: 'warn',
-        message: `${parity.localCount} local archive(s), ${parity.remoteCount} backed up: ${detail}.`,
+        message: `${parity.localCount} local archive(s), ${parity.remoteCount} with local upload claims: ${detail}. Cloud availability was not checked.`,
     };
 }
 
@@ -474,9 +498,10 @@ export async function reconcileAll(fixMode: boolean = false): Promise<VerifyRepo
     }
 
     // Check 4: Pending reconciliation (run reconcile in dry-run mode)
-    const result = existsSync(STATE_FILE) && existsSync(PIPELINE_FILE)
-        ? reconcilePipeline(STATE_FILE, PIPELINE_FILE)
-        : null;
+    const hasPipeline = fixMode ? trackerEntry(PIPELINE_FILE) !== undefined : existsSync(PIPELINE_FILE);
+    const { result, backup } = existsSync(STATE_FILE) && hasPipeline
+        ? prepareReconciliation(STATE_FILE, PIPELINE_FILE, fixMode)
+        : { result: null, backup: undefined };
 
     if (result && result.moved.length > 0) {
         const realMoves = result.moved.filter(m => !m.dup);
@@ -488,13 +513,11 @@ export async function reconcileAll(fixMode: boolean = false): Promise<VerifyRepo
         });
 
         // If fixMode, auto-reconcile
-        if (fixMode) {
-            const out = rebuildPipeline(result);
-            writeFileAtomicSync(PIPELINE_FILE, out.join('\n'));
+        if (backup) {
             checks.push({
                 name: '  Auto-fix applied',
                 status: 'pass',
-                message: `${PIPELINE_FILE} reconciled and updated.`,
+                message: `${PIPELINE_FILE} reconciled and updated (backup: ${backup}).`,
             });
         }
     } else {

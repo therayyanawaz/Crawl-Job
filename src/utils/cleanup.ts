@@ -28,7 +28,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { log } from 'crawlee';
 import { buildPlan, executePlan } from './operationPlan.js';
-import type { ArchiveManifest } from './archive.js';
+import { manifestPathFor } from './archiveIntegrity.js';
+import {
+    archiveBackupPair, archiveObjectKey, assertFileUnchanged, classifyBackupReceipt, DEFAULT_S3_REGION,
+    readArchiveSeal, readStoredManifest, regularFileStat, verifyLocalArchive,
+} from './archiveBackupReceipt.js';
 import { validateRetentionDays } from './retention.js';
 import 'dotenv/config';
 
@@ -49,7 +53,9 @@ export interface CleanupCandidate {
     ageInDays: number;
     sizeBytes: number;
     totalRecords: number;
-    uploadedAt: string | null;
+    archiveStat: fs.Stats;
+    verifiedBackup?: { manifestStat: fs.Stats; sha256: string };
+    backupIssue?: string;
 }
 
 export interface CleanupResult {
@@ -116,6 +122,7 @@ export async function cleanupArchives(
     retentionDays = validateRetentionDays(retentionDays, 'cleanup retention days');
     const cloudGuard = process.env.CLOUD_UPLOAD_ENABLED === 'true';
     const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    const isPastRetention = (candidate: CleanupCandidate): boolean => candidate.modifiedAtMs < cutoffMs;
 
     log.info(
         `[Cleanup] Scanning archives older than ${retentionDays} day(s)` +
@@ -135,31 +142,43 @@ export async function cleanupArchives(
     const candidates: CleanupCandidate[] = [];
 
     for (const archivePath of allArchives) {
-        const stat = fs.statSync(archivePath);
+        const stat = regularFileStat(archivePath, 'local archive');
         const ageInDays = (Date.now() - stat.mtimeMs) / 86_400_000;
-        const manifestPath = archivePath.replace('.tar.gz', '.manifest.json');
-
-        let totalRecords = 0;
-        let uploadedAt: string | null = null;
-
-        if (fs.existsSync(manifestPath)) {
-            try {
-                const m: ArchiveManifest & { uploadedAt?: string } =
-                    JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-                totalRecords = m.totalRecords;
-                uploadedAt = m.uploadedAt ?? null;
-            } catch { /* malformed manifest — treat upload as unknown */ }
-        }
-
-        candidates.push({
+        const manifestPath = manifestPathFor(archivePath);
+        const candidate: CleanupCandidate = {
             archivePath,
             manifestPath,
             modifiedAtMs: stat.mtimeMs,
             ageInDays: Math.round(ageInDays * 10) / 10,
             sizeBytes: stat.size,
-            totalRecords,
-            uploadedAt,
-        });
+            totalRecords: 0,
+            archiveStat: stat,
+        };
+        candidates.push(candidate);
+
+        try {
+            const manifest = readStoredManifest(manifestPath);
+            if (typeof manifest.fields.totalRecords === 'number') candidate.totalRecords = manifest.fields.totalRecords;
+            // Only hash archives that could otherwise be deleted.
+            if (!cloudGuard || !isPastRetention(candidate)) continue;
+            const seal = readArchiveSeal(manifest, stat.size);
+            const destination = archiveBackupPair(
+                process.env.S3_BUCKET ?? '',
+                archiveObjectKey(STORAGE_DIR, archivePath),
+                process.env.S3_REGION ?? DEFAULT_S3_REGION,
+                process.env.S3_ENDPOINT ?? '',
+            );
+            const receipt = classifyBackupReceipt(manifest, seal, destination);
+            if (receipt.status !== 'verified') throw new Error(receipt.reason);
+            await verifyLocalArchive(archivePath, stat, seal);
+            assertFileUnchanged(manifestPath, manifest.stat, 'archive manifest');
+            candidate.verifiedBackup = { manifestStat: manifest.stat, sha256: seal.sha256 };
+        } catch (error) {
+            // A bad or old receipt is not permission to discard the local copy.
+            if (cloudGuard && isPastRetention(candidate)) {
+                candidate.backupIssue = error instanceof Error ? error.message : String(error);
+            }
+        }
     }
 
     // Sort oldest first
@@ -170,8 +189,7 @@ export async function cleanupArchives(
      * exactly this list, so a dry run can never select a different set than a
      * real run performed at the same instant.
      */
-    const isPastRetention = (c: CleanupCandidate): boolean => c.modifiedAtMs < cutoffMs;
-    const isCloudEligible = (c: CleanupCandidate): boolean => !cloudGuard || Boolean(c.uploadedAt);
+    const isCloudEligible = (c: CleanupCandidate): boolean => !cloudGuard || c.verifiedBackup !== undefined;
     const eligible: CleanupCandidate[] = candidates.filter(
         (c) => isPastRetention(c) && isCloudEligible(c)
     );
@@ -202,8 +220,9 @@ export async function cleanupArchives(
             action = 'KEEP (too new)';
             result.skippedByAge++;
         } else if (!isCloudEligible(c)) {
-            action = 'SKIP (not uploaded)';
+            action = 'SKIP (backup unverified)';
             result.skippedByUpload++;
+            log.warning(`[Cleanup] Keeping ${relPath}: ${c.backupIssue}. Verify the backup before retrying cleanup.`);
         } else {
             action = dryRun ? 'WOULD DELETE' : 'DELETE';
         }
@@ -225,6 +244,7 @@ export async function cleanupArchives(
             id: path.relative(ARCHIVES_ROOT, c.archivePath).replace(/\\/g, '/'),
             path: c.archivePath,
             sizeBytes: c.sizeBytes,
+            hash: c.verifiedBackup?.sha256,
         })),
     );
     log.info(`[Cleanup] Plan ${plan.hash.slice(0, 12)}: ${plan.items.length} archive(s) eligible in ${plan.mode} mode.`);
@@ -232,6 +252,11 @@ export async function cleanupArchives(
     const report = await executePlan(plan, async (item) => {
         const candidate = byPath.get(item.path!);
         if (!candidate) throw new Error(`plan item ${item.id} has no candidate`);
+        if (cloudGuard) {
+            if (!candidate.verifiedBackup) throw new Error('cloud backup was not verified');
+            assertFileUnchanged(candidate.archivePath, candidate.archiveStat, 'local archive');
+            assertFileUnchanged(candidate.manifestPath, candidate.verifiedBackup.manifestStat, 'archive manifest');
+        }
         fs.unlinkSync(candidate.archivePath);
         if (fs.existsSync(candidate.manifestPath)) fs.unlinkSync(candidate.manifestPath);
         pruneEmptyParents(path.dirname(candidate.archivePath));
@@ -266,7 +291,7 @@ export async function cleanupArchives(
         `[Cleanup] Done. Deleted: ${result.deletedArchives} archives | ` +
         `Freed: ${humanSize(result.freedBytes)} | ` +
         `Skipped (too new): ${result.skippedByAge} | ` +
-        `Skipped (not uploaded): ${result.skippedByUpload} | ` +
+        `Skipped (backup unverified): ${result.skippedByUpload} | ` +
         `Errors: ${result.errors}.`
     );
 

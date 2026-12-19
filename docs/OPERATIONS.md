@@ -103,11 +103,25 @@ Output: `jobs_export.csv`.
 
 ### Recovering an interrupted ATS scan
 
-Allow only one writer to the scan's tracker files at a time, including manual
-edits, `tracker reconcile` or another scan. If a scan stops during saving, run
-it again without `--dry-run`. It finishes the pending scan using the saved
-batch and original date before checking new
-boards. A preview does not finish a pending batch or write tracker results;
+On a local filesystem, this version's scan saves, recovery, `tracker reconcile`
+and `maintenance reconcile --fix` refuse to overlap for pipeline files in the
+same physical directory. They hold a short lock only around the tracker write,
+not over provider requests. The empty `.crawl-job-tracker.lock.sqlite` sidecar
+is not a state database. Leave it in place; a terminated process releases the
+lock automatically. Both reconcile commands keep a non-overwriting backup
+before replacement. Do not share tracker files across hosts/network filesystems,
+run older writers concurrently, or edit files while a write is active. Do not
+share the cache directory between different trackers.
+
+If a scan stops during saving, finish its pending batch without contacting providers:
+
+```bash
+node dist/utils/pipeline.js tracker scan-ats --recover-only
+```
+
+This writes tracker results from the saved batch and original date, and takes
+no discovery or dry-run options. A normal scan still recovers before checking
+new boards. A dry run does not finish a pending batch or write tracker results;
 the existing company-list cache policy still applies. Recover before editing:
 removing a row that is still pending does not cancel it, and recovery may
 restore that row.
@@ -243,13 +257,20 @@ and no merge markers or double-encoded text in the deployment files.
 
 ```bash
 sudo -u crawl-job bash deploy/rollback.sh --dry-run   # print the plan
-sudo -u crawl-job bash deploy/rollback.sh             # to the last verified release
+sudo -u crawl-job bash deploy/rollback.sh             # to a recorded verified release
 sudo -u crawl-job bash deploy/rollback.sh <commit>    # to a named commit
 ```
 
-The working tree is parked on a `rollback-backup-<timestamp>` branch first, so a
-rollback cannot lose the release it replaced. Success means the probe passed,
-not that `systemctl restart` returned zero.
+If the current checkout differs from the last verified release, rollback selects
+that verified release. If the current checkout is already the last verified
+release, rollback selects its previous verified release, or stops if none is
+recorded. An explicit commit or tag overrides that choice. After a healthy
+rollback the marker records the selected release, not the one it replaced.
+
+Rollback refuses staged or unstaged tracked edits and leaves untracked or ignored
+files in place if they would collide. It creates a uniquely named
+`rollback-backup-*` branch for the previous commit before checkout. The script
+reports success only after the health probe and release-marker update both pass.
 
 ## 11. Recovery and Troubleshooting Playbook
 
@@ -302,7 +323,34 @@ it between writers that do not use the same lock.
 
 - verify `CLOUD_UPLOAD_ENABLED=true`
 - verify S3 credentials and endpoint
-- inspect per-archive manifest files for `uploadedAt`
+- `npm run upload -- --dry-run` makes no cloud requests and writes no receipts
+- with `CLOUD_UPLOAD_ENABLED=true`, cleanup keeps any archive whose receipt
+  does not match the sealed manifest and the actual local file size and
+  checksum. The receipt must also match the configured S3 bucket, object key,
+  and canonical endpoint, including any custom path prefix or default AWS region.
+  A new backup is a pair: the `.tar.gz` and a sibling `.manifest.json`.
+  A fresh upload first rehearses the restore in a temporary directory. Both
+  remote objects must verify before the local receipt is created. During upload,
+  allow temporary disk space for the staged archive plus its restored data. Cloud retention
+  requires a version 3 receipt for both objects and leaves archive-only version 2
+  backups and their local manifests in place; those held backups do not prevent
+  newer archives from being uploaded. Endpoint credentials, queries and fragments are not supported.
+- a partial, stale, or legacy receipt requires operator verification. Keep the
+  local copy; the uploader will not overwrite the previous object to repair it
+  automatically. A matching receipt is evidence from upload time, not a live
+  check that the cloud object still exists.
+- if uploading or verifying a backup fails, a full maintenance run skips
+  cleanup and exits nonzero. Local-only retention is unchanged when cloud
+  upload is disabled.
+
+### Restore from an existing cloud backup
+
+Download the archive **and its matching manifest** to the same isolated
+directory, retaining the filenames. Confirm both against your backup provenance,
+then run `node dist/maintenance.js archive:restore <archive.tar.gz> --to <empty-restore-dir> --dry-run`.
+If the preview verifies, repeat without `--dry-run` and check the recovered
+shards before promoting them. Do not treat a missing manifest or an archive-only
+receipt as evidence of recoverability.
 
 ## 12. Safe Change Management
 

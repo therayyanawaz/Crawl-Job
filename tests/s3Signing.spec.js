@@ -84,19 +84,31 @@ tests.push({
 });
 
 tests.push({
-    name: 'the uploader signs what it sends, verifies before stamping, and unseals the manifest',
+    name: 'the uploader signs what it sends and verifies before atomically publishing a sealed receipt',
     run: async () => {
         const { readFileSync } = await import('node:fs');
         const source = readFileSync('src/utils/cloudUpload.ts', 'utf8');
-        const signAt = source.indexOf('buildPutRequest({');
-        const headAt = source.indexOf('headObject(');
-        const stampAt = source.indexOf('manifest.uploadedAt');
-        if (signAt < 0 || headAt < 0 || stampAt < 0) throw new Error('upload steps missing');
-        if (!(headAt < stampAt)) throw new Error('the manifest is stamped before the stored object is verified');
+        const body = source.slice(source.indexOf('export async function uploadArchive('),
+            source.indexOf('export async function uploadAllPendingArchives('));
+        const verify = source.slice(source.indexOf('async function storeVerifiedObject('),
+            source.indexOf('export async function uploadArchive('));
+        for (const [section, steps] of [
+            [verify, ['buildPutRequest({', 'await requestWith(', 'await headObject(',
+                'observed.contentLength', 'compareBackupIdentity(']],
+            [body, ['await storeVerifiedObject(objectKey', 'await storeVerifiedObject(destinations.manifestKey',
+                'uploadReceiptVersion: UPLOAD_RECEIPT_VERSION', 'fs.renameSync(tmp, manifestPath)']],
+        ]) {
+            let previous = -1;
+            for (const step of steps) {
+                const at = section.indexOf(step);
+                if (at <= previous) throw new Error('upload receipt step missing or out of order: ' + step);
+                previous = at;
+            }
+        }
         if (/function buildSigningKey/.test(source)) throw new Error('a second, hand-rolled signer is still present');
         if (!/signRequest\(/.test(source)) throw new Error('uploader does not use the shared signer');
-        if (!/chmodSync\(manifestPath, 0o644\)/.test(source)) throw new Error('a sealed manifest is written without unsealing it');
-        if (!/compareBackupIdentity\(/.test(source)) throw new Error('upload result is not compared against the local file');
+        if (!/fs.openSync\(tmp, 'wx', 0o444\)/.test(body)) throw new Error('receipt was not staged exclusively and sealed');
+        if (/chmodSync\(manifestPath/.test(body)) throw new Error('the original sealed manifest was made writable');
     },
 });
 

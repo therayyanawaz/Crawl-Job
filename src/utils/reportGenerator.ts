@@ -11,7 +11,7 @@
 
 import { healthReportFile } from './statePaths.js';
 import { currentOrStoredSnapshot, type MetricsSnapshot } from './metrics.js';
-import { getHealthStatus, type HealthReport, type HealthSeverity } from './healthCheck.js';
+import { evaluateHealthSnapshot, type HealthReport, type HealthSeverity } from './healthCheck.js';
 import { getDedupStats } from './dedup.js';
 import { getAllDomainStats } from './domainQueue.js';
 import { getViolationHistory } from './rateLimitHandler.js';
@@ -90,7 +90,7 @@ export async function generateMonitorReport(): Promise<MonitorReport> {
     // When no crawl runs in this process, report the last flushed snapshot and
     // say how old it is, rather than reporting an empty process as if it were a crawl.
     const metrics = currentOrStoredSnapshot();
-    const health = getHealthStatus();
+    const health = evaluateHealthSnapshot(metrics);
     const dedupStats = await getDedupStats();
 
     // Rate limit data

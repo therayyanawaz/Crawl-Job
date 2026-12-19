@@ -11,7 +11,7 @@ input, with no network and no database, and times real stages:
 | Stage | What runs |
 | --- | --- |
 | `identity` | `buildIdentity()` for each job (canonical URL, title and company normalisation, key derivation) |
-| `dedupMark` | `markJobAsSeen()` plus a flush of the dedup store |
+| `dedupMark` | `markJobAsSeen()`; the following store flush is not timed |
 | `dedupLookup` | `checkDuplicate()` against a store of 300 identities |
 | `reportValidation` | `validateReportMarkdown()` over a 200-line report |
 
@@ -58,6 +58,18 @@ npm run build
 npm run perf:update    # measure, derive budgets, rewrite the baseline
 npm run perf:measure   # measure and compare without changing the baseline
 ```
+
+A measurement is compared with the previously saved measured baseline only if
+the platform, Node version, reported CPU count, generated-input recipe and
+iteration count match. This rejects clearly different runs but does not prove
+hardware equivalence. Missing or incompatible references (including older ones
+without workload metadata) and unusable individual budgets produce
+`unknown` verdicts, not passes.
+
+`--update` saves fresh thresholds for the *next* run. Its report still judges
+this run against the prior reference. In `--json` output, `budgets` are those
+used for the verdicts, `comparison` describes the reference, and
+`nextBaselineBudgets` appears only when refreshing.
 
 ## In a crawl
 

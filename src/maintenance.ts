@@ -49,14 +49,6 @@ const args = process.argv.slice(2);
 const command = args[0] ?? '--help';
 const dryRun = args.includes('--dry-run') || args.includes('--preview');
 
-/** Reads `--flag value` or `--flag=value`, returning null when absent. */
-function valueOfFlag(flag: string): string | null {
-    const eq = args.find((a) => a.startsWith(flag + '='));
-    if (eq) return eq.slice(flag.length + 1);
-    const idx = args.indexOf(flag);
-    if (idx !== -1 && args[idx + 1] && !args[idx + 1].startsWith('--')) return args[idx + 1];
-    return null;
-}
 const daysArgRaw = (() => {
     const i = args.indexOf('--days');
     return i !== -1 ? (args[i + 1] ?? '') : null;
@@ -108,10 +100,33 @@ function validateFlags(argv: string[]): void {
     }
 }
 
+/** Restore has an archive operand and its own destination option. */
+function restoreOperands(argv: string[]): { archivePath: string; targetDir: string } {
+    let archivePath: string | undefined;
+    let targetDir: string | undefined;
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--dry-run' || arg === '--preview') continue;
+        if (arg === '--to' || arg.startsWith('--to=')) {
+            const value = arg === '--to' ? argv[++i] : arg.slice('--to='.length);
+            if (targetDir !== undefined || !value || value.startsWith('-')) {
+                throw new Error('--to requires exactly one nonempty restore directory');
+            }
+            targetDir = value;
+        } else if (!arg.startsWith('-') && !archivePath && arg.endsWith('.tar.gz')) {
+            archivePath = arg;
+        } else {
+            throw new Error('Unexpected restore argument: ' + arg);
+        }
+    }
+    if (!archivePath) throw new Error('archive:restore requires a path ending in .tar.gz');
+    return { archivePath, targetDir: targetDir ?? storagePath('datasets', 'default') };
+}
+
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
-    validateFlags(args.slice(1));
+    if (command !== 'archive:restore' && command !== '--archive-restore') validateFlags(args.slice(1));
 
     switch (command) {
         // ── archive ─────────────────────────────────────────────────────────
@@ -144,7 +159,12 @@ async function main(): Promise<void> {
         case '--upload':
         case 'upload': {
             log.info('[Maintenance] Command: upload pending archives');
-            await uploadAllPendingArchives();
+            if (dryRun) {
+                log.info('   [dry-run] Skipping upload.');
+                break;
+            }
+            const uploadResult = await uploadAllPendingArchives();
+            if (uploadResult.failed > 0) process.exitCode = 1;
             break;
         }
 
@@ -189,13 +209,15 @@ async function main(): Promise<void> {
         // ── archive:restore ─────────────────────────────────────────────────
         case '--archive-restore':
         case 'archive:restore': {
-            const target = valueOfFlag('--to') ?? storagePath('datasets', 'default');
-            const archivePath = args.find((a) => a && !a.startsWith('--') && a !== target && a.endsWith('.tar.gz'));
-            if (!archivePath) {
-                log.error('[Maintenance] archive:restore needs the path of a .tar.gz archive (and optionally --to <dir>)');
+            let operands: ReturnType<typeof restoreOperands>;
+            try {
+                operands = restoreOperands(args.slice(1));
+            } catch (error) {
+                log.error('[Maintenance] ' + (error instanceof Error ? error.message : String(error)));
                 process.exitCode = 2;
                 break;
             }
+            const { archivePath, targetDir: target } = operands;
             const restored = await restoreArchive(archivePath, { targetDir: target, dryRun });
             if (!restored.ok) {
                 log.error(`[Maintenance] ✗ restore refused or incomplete: ${restored.refused ?? restored.problems.join('; ')}`);
@@ -277,16 +299,17 @@ async function main(): Promise<void> {
 
             // 2. Upload warm archives → cold cloud storage (skipped if disabled)
             log.info('── Phase 2: Upload pending archives to cloud');
-            if (!dryRun) await uploadAllPendingArchives();
-            else log.info('   [dry-run] Skipping upload.');
+            const uploadResult = dryRun ? null : await uploadAllPendingArchives();
+            if (dryRun) log.info('   [dry-run] Skipping upload.');
 
-            // 3. Clean up expired archives — only when phase 1 actually
-            //    completed. Deleting local archives after a failed archive run
-            //    would destroy the only copy of the hot data.
+            // 3. Clean up expired archives only after both prerequisites succeed.
             log.info('── Phase 3: Cleanup expired local archives');
             let deletedArchives = 0;
             if (!dryRun && (archiveResult.errors ?? 0) > 0) {
                 log.error('[Maintenance] ✗ Skipping cleanup: archive phase did not complete.');
+                process.exitCode = 1;
+            } else if ((uploadResult?.failed ?? 0) > 0) {
+                log.error('[Maintenance] ✗ Skipping cleanup: cloud upload or verification did not complete.');
                 process.exitCode = 1;
             } else {
                 const cleanupResult = await cleanupArchives(deleteDays, dryRun);
