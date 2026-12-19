@@ -1,18 +1,11 @@
 /**
- * W35 — the reverse ATS scan is durable, incremental and consistent.
- *
- * The scan used to append every match to pipeline.md and scan-history.tsv on
- * each run. A run interrupted after the files were written but before the
- * seen-URL cache was saved re-added the same postings next time, and a run
- * that failed half-way left pipeline.md and scan-history.tsv disagreeing.
- *
- * This module makes the save step one idempotent commit: postings already in
- * pipeline.md are never added twice, history rows are keyed by URL + date, and
- * both files plus the seen cache are written atomically before the run is
- * reported as saved.
+ * Recoverable, single-writer save for a reverse ATS scan. Each file is
+ * replaced atomically; a pending batch lets the next run finish a partial
+ * save without refetching postings or losing the original scan date.
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const PIPELINE_ROW = /^- \[[ x]\]\s+(\S+)\s+\|\s*(.*?)\s+\|\s*(.*)$/;
@@ -106,7 +99,8 @@ export function appendHistoryRows(existing: string, offers: HistoryOffer[], date
     const seen = new Set(body.map(keyOf));
     const rows: string[] = [];
     for (const offer of offers) {
-        const row = [date, offer.source ?? '', offer.company ?? '', cell(offer.title), offer.url, offer.location ?? ''].join('\t');
+        const tsv = (value: string | null | undefined) => (value ?? '').replace(/[\t\r\n]+/g, ' ');
+        const row = [date, tsv(offer.source), tsv(offer.company), cell(offer.title), offer.url, tsv(offer.location)].join('\t');
         const key = `${date}\u0000${offer.url}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -116,12 +110,44 @@ export function appendHistoryRows(existing: string, offers: HistoryOffer[], date
     return all.join('\n') + '\n';
 }
 
-/** Writes through a temp file, so a crash never leaves a truncated tracker file. */
-export function writeFileAtomicSync(path: string, content: string): void {
+interface AtomicWriteOptions {
+    exclusive?: boolean;
+    privateOnCreate?: boolean;
+}
+
+function currentMode(path: string): number | undefined {
+    try {
+        return statSync(path).mode & 0o777;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+    }
+}
+
+/** Replace a file in place, or publish a new intent without replacing another. */
+export function writeFileAtomicSync(path: string, content: string, options: AtomicWriteOptions = {}): void {
     mkdirSync(dirname(path) || '.', { recursive: true });
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, content);
-    renameSync(tmp, path);
+    const mode = options.exclusive ? undefined : currentMode(path);
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    try {
+        const privateStage = mode !== undefined || options.exclusive || options.privateOnCreate;
+        writeFileSync(tmp, content, { flag: 'wx', mode: privateStage ? 0o600 : undefined });
+        // chmod avoids reapplying the current umask to an existing file's mode.
+        if (mode !== undefined) chmodSync(tmp, mode);
+        if (options.exclusive) linkSync(tmp, path);
+        else renameSync(tmp, path);
+    } finally {
+        rmSync(tmp, { force: true });
+    }
+}
+
+function readOptional(path: string): string | null {
+    try {
+        return readFileSync(path, 'utf8');
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+    }
 }
 
 export interface ScanCommit {
@@ -129,21 +155,124 @@ export interface ScanCommit {
     content: string;
 }
 
-/**
- * Commits every artifact of a scan. Writes happen only for files whose content
- * actually changed, and the seen-URL cache is part of the same commit so the
- * next run cannot re-add what this one already wrote.
- */
+/** Replace only changed files. Individual replacements are not a transaction. */
 export function commitScan(
     writes: ScanCommit[],
     write: (path: string, content: string) => void = writeFileAtomicSync,
 ): string[] {
     const written: string[] = [];
     for (const { file, content } of writes) {
-        const current = existsSync(file) ? readFileSync(file, 'utf8') : null;
-        if (current === content) continue;
+        if (readOptional(file) === content) continue;
         write(file, content);
         written.push(file);
     }
     return written;
+}
+
+export interface ScanPaths {
+    pipeline: string;
+    history: string;
+    seen: string;
+    pending: string;
+}
+
+interface ScanIO {
+    write: typeof writeFileAtomicSync;
+    remove: typeof unlinkSync;
+}
+
+const defaultIO: ScanIO = { write: writeFileAtomicSync, remove: unlinkSync };
+const SEEN_LIMIT = 50_000;
+
+interface PendingScan {
+    version: 1;
+    date: string;
+    offers: HistoryOffer[];
+}
+
+function validOffer(value: unknown): value is HistoryOffer {
+    if (!value || typeof value !== 'object') return false;
+    const row = value as Record<string, unknown>;
+    return typeof row.url === 'string' && /^\S+$/.test(row.url) &&
+        typeof row.title === 'string' && row.title.trim().length > 0 &&
+        ['company', 'source', 'location'].every((key) => row[key] == null || typeof row[key] === 'string');
+}
+
+function validDate(date: unknown): date is string {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    const instant = Date.parse(date);
+    return Number.isFinite(instant) && new Date(instant).toISOString().slice(0, 10) === date;
+}
+
+function parsePendingScan(raw: string): PendingScan {
+    const invalid = 'Invalid or unsupported pending ATS scan; journal was left in place';
+    let pending: Partial<PendingScan> | null;
+    try {
+        pending = JSON.parse(raw);
+    } catch {
+        throw new Error(invalid);
+    }
+    if (pending?.version !== 1 || !validDate(pending.date) ||
+        !Array.isArray(pending.offers) || pending.offers.length === 0 || !pending.offers.every(validOffer)) {
+        throw new Error(invalid);
+    }
+    return { version: 1, date: pending.date, offers: pending.offers };
+}
+
+export function readScanSeen(path: string): string[] {
+    const raw = readOptional(path);
+    if (raw === null) return [];
+    try {
+        const urls: unknown = JSON.parse(raw);
+        if (Array.isArray(urls) && urls.every((url) => typeof url === 'string')) return urls;
+    } catch {
+        // Refuse to overwrite state we cannot interpret.
+    }
+    throw new Error('Invalid seen-URL cache; existing scan state was left in place');
+}
+
+function applyPendingScan(paths: ScanPaths, batch: PendingScan, io: ScanIO): void {
+    const pipeline = readOptional(paths.pipeline) ?? '';
+    const history = readOptional(paths.history) ?? '';
+    const seen = new Set(readScanSeen(paths.seen));
+    for (const { url } of batch.offers) seen.add(url);
+
+    // A prior process may already have saved one of these. Merge against each
+    // target independently so an existing pipeline row does not suppress history.
+    commitScan([
+        { file: paths.pipeline, content: insertPipelineLines(pipeline, batch.offers.map(pipelineLine)) },
+        { file: paths.history, content: appendHistoryRows(history, batch.offers, batch.date) },
+        { file: paths.seen, content: JSON.stringify([...seen].slice(-SEEN_LIMIT)) },
+    ], (file, content) => io.write(file, content, { privateOnCreate: file === paths.seen }));
+    io.remove(paths.pending);
+}
+
+export function recoverPendingScan(paths: ScanPaths, io: ScanIO = defaultIO): number {
+    const raw = readOptional(paths.pending);
+    if (raw === null) return 0;
+    const batch = parsePendingScan(raw);
+    applyPendingScan(paths, batch, io);
+    return batch.offers.length;
+}
+
+export function commitScanBatch(
+    paths: ScanPaths, offers: HistoryOffer[], date: string, io: ScanIO = defaultIO,
+): { added: number; duplicates: number } {
+    if (readOptional(paths.pending) !== null) {
+        throw new Error('A pending ATS scan must be recovered before saving a new batch');
+    }
+    const pipeline = readOptional(paths.pipeline) ?? '';
+    const { fresh, duplicates } = newOffersForPipeline(offers, pipeline, new Set<string>());
+    if (fresh.length === 0) return { added: 0, duplicates };
+    if (!validDate(date) || !fresh.every(validOffer)) throw new Error('Invalid ATS scan batch');
+
+    // Store only fields used on recovery, not descriptions or whole source rows.
+    const batch: PendingScan = {
+        version: 1,
+        date,
+        offers: fresh.map(({ url, title, company, source, location }) => ({ url, title, company, source, location })),
+    };
+    io.write(paths.pending, JSON.stringify(batch) + '\n', { exclusive: true });
+    applyPendingScan(paths, batch, io);
+    return { added: fresh.length, duplicates };
 }
