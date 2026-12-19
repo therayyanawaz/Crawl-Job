@@ -101,6 +101,23 @@ npm run export
 
 Output: `jobs_export.csv`.
 
+### Recovering an interrupted ATS scan
+
+Allow only one writer to the scan's tracker files at a time, including manual
+edits, `tracker reconcile` or another scan. If a scan stops during saving, run
+it again without `--dry-run`. It finishes the pending scan using the saved
+batch and original date before checking new
+boards. A preview does not finish a pending batch or write tracker results;
+the existing company-list cache policy still applies. Recover before editing:
+removing a row that is still pending does not cancel it, and recovery may
+restore that row.
+If `data/cache/ats-scan.pending.json` is unreadable or incompatible, the command
+stops and leaves it in place. An unreadable or invalid `data/cache/seen-urls.json`
+also stops the save. Back up both files and review the tracker and history before
+repairing the journal or rebuilding the seen cache; neither is silently reset.
+This recovers interrupted saves after the pending file is created; it is not
+a backup or a guarantee against storage failure.
+
 ## 5. Test Execution
 
 ```bash
@@ -255,6 +272,25 @@ not that `systemctl restart` returned zero.
 - run `npm run db:migrate:check`
 - verify DB credentials and network policy
 - inspect logs for `saveJobToDb` errors
+
+### Replay failed database writes
+
+After a build, run `npm run replay-failures` against the crawler's PostgreSQL database
+and the same `PERSIST_DEAD_LETTER` path. A replay takes the crawler's advisory lock
+on a dedicated connection: a running crawl or another replay is refused, not interrupted.
+Use a direct or session-affine PostgreSQL connection, not a transaction-pooling endpoint.
+The command loads `.env` (or `DOTENV_CONFIG_PATH`); exported environment variables win
+by default.
+Empty queues and queues containing only unreadable records need no database connection.
+`remaining` counts valid records still queued, including new arrivals; malformed lines
+stay in the file for inspection. An interrupted run can try a previously stored record
+again; a matching database row counts as recovered.
+
+Stop older **replay commands** before upgrading. Unlocked external writers and processes
+using a different database cannot coordinate on this lock. A session disconnect noticed
+before file replacement aborts the replay; PostgreSQL and the local file are not a single
+transaction. Do not depend on this local JSONL queue for power-loss durability or share
+it between writers that do not use the same lock.
 
 ### High memory pressure
 

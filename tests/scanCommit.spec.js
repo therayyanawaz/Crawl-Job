@@ -94,10 +94,188 @@ tests.push({
         const { readFileSync } = await import('node:fs');
         const source = readFileSync('src/utils/reverseAtsScanner.ts', 'utf8');
         if (/appendToPipeline|appendToScanHistory/.test(source)) throw new Error('old append helpers still present');
-        if (!/commitScan\(/.test(source)) throw new Error('scanner does not use the commit step');
-        if (!/if \(!opts\.dryRun\)/.test(source)) throw new Error('dry run is not honoured');
+        if (!/commitScanBatch\(/.test(source)) throw new Error('scanner does not use the recoverable commit step');
         if (!/saved\.added === 0/.test(source)) throw new Error('CLI does not report an empty save honestly');
     },
+});
+
+
+const pendingDate = '2026-01-02';
+const accepted = { url: 'https://example.test/jobs/fresh', company: 'Example', title: 'Engineer', source: 'fixture' };
+
+async function withScanFiles(run) {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const sc = await import('../dist/utils/scanCommit.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crawl-recovery-'));
+    const paths = {
+        pipeline: path.join(dir, 'data', 'pipeline.md'),
+        history: path.join(dir, 'data', 'scan-history.tsv'),
+        seen: path.join(dir, 'data', 'cache', 'seen-urls.json'),
+        pending: path.join(dir, 'data', 'cache', 'ats-scan.pending.json'),
+    };
+    try {
+        return await run({ fs, sc, paths, dir });
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+for (const point of ['pending', 'pipeline', 'history', 'seen', 'remove']) {
+    tests.push({
+        name: 'ATS scan restart after interruption at ' + point,
+        run: () => withScanFiles(async ({ fs, sc, paths }) => {
+            const assert = (await import('node:assert/strict')).default;
+            const io = {
+                write(file, contents, options) {
+                    if (file === paths[point]) throw Error('interrupted');
+                    sc.writeFileAtomicSync(file, contents, options);
+                },
+                remove(file) {
+                    if (point === 'remove') throw Error('interrupted');
+                    fs.unlinkSync(file);
+                },
+            };
+            assert.throws(() => sc.commitScanBatch(paths, [accepted], pendingDate, io), /interrupted/);
+            if (point === 'pending') {
+                for (const file of Object.values(paths)) assert.equal(fs.existsSync(file), false);
+                // A failure before recording intent requires the normal scan to find the offer again.
+                assert.deepEqual(sc.commitScanBatch(paths, [accepted], pendingDate), { added: 1, duplicates: 0 });
+            } else {
+                assert.equal(fs.existsSync(paths.pending), true);
+                assert.equal(fs.existsSync(paths.seen), point === 'remove');
+                assert.equal(sc.recoverPendingScan(paths), 1);
+            }
+
+            const pipeline = fs.readFileSync(paths.pipeline, 'utf8');
+            const history = fs.readFileSync(paths.history, 'utf8');
+            assert.deepEqual(sc.parsePipelineRows(pipeline).map(row => row.url), [accepted.url]);
+            assert.deepEqual(history.trim().split('\n').slice(1).map(row => row.split('\t')[0]), [pendingDate]);
+            assert.deepEqual(sc.readScanSeen(paths.seen), [accepted.url]);
+            assert.equal(fs.existsSync(paths.pending), false);
+            assert.equal(sc.recoverPendingScan(paths), 0);
+            assert.deepEqual(sc.commitScanBatch(paths, [accepted], '2026-01-03'), { added: 0, duplicates: 1 });
+            assert.equal(fs.readFileSync(paths.pipeline, 'utf8'), pipeline);
+            assert.equal(fs.readFileSync(paths.history, 'utf8'), history);
+        }),
+    });
+}
+
+tests.push({
+    name: 'ATS recovery keeps existing manual rows, prior history, and seen URLs without duplicating entries',
+    run: () => withScanFiles(async ({ fs, sc, paths }) => {
+        const assert = (await import('node:assert/strict')).default;
+        const manual = '- [x] https://example.test/jobs/manual | Hand written | Preserve me';
+        const manualUrl = 'https://example.test/jobs/manual';
+        const prior = { url: 'https://example.test/jobs/prior', title: 'Prior entry' };
+        const item = { ...accepted, company: 'Example\tGroup', location: 'India\nRemote', description: 'discard from journal' };
+        const priorHistory = sc.appendHistoryRows('', [prior, item], pendingDate);
+        const io = {
+            write(file, content, options) {
+                if (file === paths.pipeline) throw Error('interrupted');
+                sc.writeFileAtomicSync(file, content, options);
+            },
+            remove: fs.unlinkSync,
+        };
+        sc.writeFileAtomicSync(paths.pipeline, '# Pipeline\n\n## Pendientes\n' + manual + '\n');
+        sc.writeFileAtomicSync(paths.history, priorHistory);
+        sc.writeFileAtomicSync(paths.seen, JSON.stringify([prior.url]));
+        assert.throws(() => sc.commitScanBatch(paths, [item, item, { ...item, url: manualUrl }], pendingDate, io), /interrupted/);
+        const savedJournal = fs.readFileSync(paths.pending, 'utf8');
+        assert.equal(JSON.parse(savedJournal).offers.length, 1);
+        assert.doesNotMatch(savedJournal, /discard from journal/);
+        assert.equal(sc.recoverPendingScan(paths), 1);
+        const pipeline = fs.readFileSync(paths.pipeline, 'utf8');
+        assert.ok(pipeline.includes(manual));
+        assert.deepEqual(sc.parsePipelineRows(pipeline).map(row => row.url).sort(), [accepted.url, manualUrl].sort());
+        assert.equal(fs.readFileSync(paths.history, 'utf8'), priorHistory);
+        assert.deepEqual(sc.readScanSeen(paths.seen), [prior.url, accepted.url]);
+    }),
+});
+
+tests.push({
+    name: 'ATS recovery refuses incompatible state and cannot replace an existing journal',
+    run: () => withScanFiles(async ({ fs, sc, paths }) => {
+        const assert = (await import('node:assert/strict')).default;
+        for (const raw of [
+            '{"partial":',
+            JSON.stringify({ version: 2, date: pendingDate, offers: [accepted] }),
+            JSON.stringify({ version: 1, date: '2026-02-31', offers: [accepted] }),
+            JSON.stringify({ version: 1, date: pendingDate, offers: [{ ...accepted, title: 3 }] }),
+        ]) {
+            sc.writeFileAtomicSync(paths.pending, raw);
+            assert.throws(() => sc.recoverPendingScan(paths), /Invalid or unsupported pending ATS scan/);
+            assert.throws(() => sc.commitScanBatch(paths, [accepted], pendingDate), /pending ATS scan/);
+            assert.throws(() => sc.writeFileAtomicSync(paths.pending, 'would replace', { exclusive: true }), { code: 'EEXIST' });
+            assert.equal(fs.readFileSync(paths.pending, 'utf8'), raw);
+            [paths.pipeline, paths.history, paths.seen].forEach(file => assert.equal(fs.existsSync(file), false));
+        }
+        const valid = JSON.stringify({ version: 1, date: pendingDate, offers: [accepted] });
+        sc.writeFileAtomicSync(paths.pending, valid);
+        sc.writeFileAtomicSync(paths.seen, '["previous", 42]');
+        assert.throws(() => sc.recoverPendingScan(paths), /Invalid seen-URL cache/);
+        assert.equal(fs.readFileSync(paths.pending, 'utf8'), valid);
+        assert.equal(fs.readFileSync(paths.seen, 'utf8'), '["previous", 42]');
+        assert.equal(fs.existsSync(paths.pipeline), false);
+        assert.equal(fs.existsSync(paths.history), false);
+    }),
+});
+
+tests.push({
+    name: 'ATS entry point preserves dry-run state and recovers before a zero-feed run on a later date',
+    run: () => withScanFiles(async ({ fs, sc, paths, dir }) => {
+        const assert = (await import('node:assert/strict')).default;
+        const { spawnSync } = await import('node:child_process');
+        const record = JSON.stringify({ version: 1, date: pendingDate, offers: [accepted] });
+        sc.writeFileAtomicSync(paths.pending, record);
+        const launch = (dryRun) => spawnSync(process.execPath, ['--input-type=module', '-e', [
+            "globalThis.fetch = () => { throw new Error('Network not allowed') };",
+            "const { reverseAtsScan } = await import('./dist/utils/reverseAtsScanner.js');",
+            "const scan = await reverseAtsScan({ ats: [], dryRun: " + dryRun + " });",
+            "if (scan.totalCompanies !== 0) process.exitCode = 1;",
+        ].join('\n')], {
+            env: { ...process.env, CRAWL_JOB_TRACKER_DIR: dir },
+            encoding: 'utf8',
+            timeout: 10_000,
+        });
+        assert.equal(launch(true).status, 0);
+        assert.equal(fs.readFileSync(paths.pending, 'utf8'), record);
+        [paths.pipeline, paths.history, paths.seen].forEach(file => assert.equal(fs.existsSync(file), false));
+
+        assert.equal(launch(false).status, 0);
+        assert.equal(fs.existsSync(paths.pending), false, 'pending batch must finish without rediscovery');
+        assert.deepEqual(sc.parsePipelineRows(fs.readFileSync(paths.pipeline, 'utf8')).map(row => row.url), [accepted.url]);
+        assert.ok(fs.readFileSync(paths.history, 'utf8').includes(pendingDate + '\t'));
+        assert.deepEqual(sc.readScanSeen(paths.seen), [accepted.url]);
+    }),
+});
+
+tests.push({
+    name: 'ATS state replacement preserves existing modes; journal and new cache are owner-only',
+    run: () => withScanFiles(async ({ fs, sc, paths }) => {
+        const assert = (await import('node:assert/strict')).default;
+        if (process.platform === 'win32') {
+            const { SkipError } = await import('./harness.mjs');
+            throw new SkipError('POSIX permission modes are not available');
+        }
+        const mode = (file) => fs.statSync(file).mode & 0o777;
+        const io = {
+            write: sc.writeFileAtomicSync,
+            remove() { throw Error('interrupted'); },
+        };
+        sc.writeFileAtomicSync(paths.pipeline, '# Pipeline\n\n## Pendientes\n');
+        fs.chmodSync(paths.pipeline, 0o640);
+        assert.throws(() => sc.commitScanBatch(paths, [accepted], pendingDate, io), /interrupted/);
+        assert.equal(mode(paths.pending), 0o600);
+        assert.equal(mode(paths.seen), 0o600);
+        assert.equal(mode(paths.pipeline), 0o640);
+        assert.equal(sc.recoverPendingScan(paths), 1);
+        const next = { ...accepted, url: 'https://example.test/jobs/second' };
+        assert.deepEqual(sc.commitScanBatch(paths, [next], pendingDate), { added: 1, duplicates: 0 });
+        assert.equal(mode(paths.seen), 0o600);
+        assert.equal(mode(paths.pipeline), 0o640);
+    }),
 });
 
 export default tests;

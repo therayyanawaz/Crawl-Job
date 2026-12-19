@@ -1,17 +1,34 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// The dedup fixtures clear their store. Choose a scratch directory before
-// importing the harness, which resolves its storage paths at import time.
-process.env.DOTENV_CONFIG_PATH ??= devNull;
-if (!process.env.CRAWLEE_STORAGE_DIR) {
-    const scratch = mkdtempSync(join(tmpdir(), 'crawl-job-tests-'));
-    process.env.CRAWLEE_STORAGE_DIR = scratch;
-    process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
+const RUN_LIVE = process.env.RUN_LIVE_TESTS === '1' || process.argv.includes('--live');
+
+// Fixtures may overwrite the whole dedup store. Never run them on a caller's
+// storage or tracker paths. Set these before the harness captures any paths.
+const scratch = mkdtempSync(join(tmpdir(), 'crawl-job-tests-'));
+process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
+process.env.CRAWLEE_STORAGE_DIR = join(scratch, 'storage');
+mkdirSync(process.env.CRAWLEE_STORAGE_DIR);
+process.env.CRAWL_JOB_TRACKER_DIR = scratch;
+
+// Seed only the checked-in asset needed by the cover-letter fixture. Minimal
+// runner fixtures need not ship it, and no template comes from the caller.
+const coverLetterTemplate = new URL('../templates/cover-letter-template.html', import.meta.url);
+if (existsSync(coverLetterTemplate)) {
+    const templates = join(scratch, 'templates');
+    mkdirSync(templates);
+    copyFileSync(coverLetterTemplate, join(templates, 'cover-letter-template.html'));
 }
+for (const key of [
+    'CRAWL_JOB_BATCH_DIR', 'CRAWL_JOB_STATE_FILE', 'CRAWL_JOB_REPORTS_DIR', 'CRAWL_JOB_PIPELINE_FILE',
+    'CRAWL_JOB_LOG_FILE', 'CRAWL_JOB_JSON_LOG_FILE', 'PERSIST_DEAD_LETTER',
+    'ALERT_JOURNAL_PATH', 'COST_LEDGER_PATH', 'PAID_ADMISSION_STATE_DIR',
+    'CRAWL_JOB_SUBSCRIPTION_PATH', 'CRAWL_JOB_DEVICE_OAUTH_PATH',
+]) delete process.env[key];
+process.env.DOTENV_CONFIG_PATH = RUN_LIVE ? (process.env.DOTENV_CONFIG_PATH ?? devNull) : devNull;
 
 const { SkipError } = await import('./harness.mjs');
 
@@ -27,7 +44,6 @@ const __filename = fileURLToPath(import.meta.url);
 const specsDir = dirname(__filename);
 // Live tests make real network calls. They are opt-in so the default suite stays
 // deterministic and offline-safe, and CI can run them separately.
-const RUN_LIVE = process.env.RUN_LIVE_TESTS === '1' || process.argv.includes('--live');
 const specFiles = readdirSync(specsDir)
     .filter((file) => file.endsWith('.spec.js'))
     .filter((file) => RUN_LIVE || !file.endsWith('.live.spec.js'))

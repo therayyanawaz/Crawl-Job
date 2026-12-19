@@ -403,29 +403,34 @@ tests.push({
 });
 
 tests.push({
-    name: 'an unreachable batch stops with exit code 3 and keeps the entry resumable',
+    name: 'a failed page fetch exits 1 and persists the entry for retry',
     run: async () => {
         const { spawnSync } = await import('node:child_process');
-        const { mkdtempSync, writeFileSync, existsSync, readdirSync, rmSync, readFileSync } = await import('node:fs');
+        const { mkdtempSync, writeFileSync, rmSync, readFileSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
         const { join } = await import('node:path');
+        const { loadState } = await import('../dist/utils/batchJob.js');
         const dir = mkdtempSync(join(tmpdir(), 'crawl-batch-'));
         try {
-            writeFileSync(join(dir, 'input.tsv'), 'url\ttitle\tcompany\nhttps://example.com/jobs/1\tEngineer\tAcme\n');
-            const result = spawnSync(
-                process.execPath,
-                [join(process.cwd(), 'dist', 'utils', 'batchRunner.js'), '--input', 'input.tsv'],
-                { cwd: dir, encoding: 'utf8', timeout: 60_000 }
-            );
-            // W32: the batch runs a real pipeline; the entry cannot be fetched in
-            // an offline test, so the run reports the failure instead of success.
-            assertEqual(result.status, 1, `a failed batch must exit non-zero, got ${result.status}: ${result.stderr}`);
-            const stateFile = join(dir, 'state.tsv');
-            assert(existsSync(stateFile), 'the batch persisted its state');
-            const state = readFileSync(stateFile, 'utf8');
-            assert(/failed/.test(state), `the failure is recorded in state: ${state}`);
-            assert(/https:\/\/example\.com\/jobs\/1/.test(state), 'the entry survived for a retry');
-            assert(existsSync(join(dir, 'input.tsv')), 'input preserved');
+            const url = 'https://batch-fixture.invalid/jobs/1';
+            const input = `url\ttitle\tcompany\n${url}\tEngineer\tAcme\n`;
+            writeFileSync(join(dir, 'input.tsv'), input);
+            const result = spawnSync(process.execPath, [
+                '--import', new URL('./fixtures/batch-http-503.mjs', import.meta.url).href,
+                join(process.cwd(), 'dist', 'utils', 'batchRunner.js'), '--input', 'input.tsv',
+            ], { cwd: dir, encoding: 'utf8', timeout: 15_000 });
+            assertEqual(result.status, 1, result.error?.message ?? result.stderr);
+            const calls = result.stdout.split(/\r?\n/).filter((line) => line.startsWith('fixture-fetch: '));
+            assertEqual(calls.length, 1, 'expected one request to the in-memory fixture');
+            assertEqual(calls[0], `fixture-fetch: ${url}`, 'unexpected request');
+            const state = loadState(join(dir, 'state.tsv'));
+            assertEqual(state?.entries.length, 1, 'a failed entry must survive for retry');
+            const [entry] = state.entries;
+            assertEqual(entry.url, url, 'entry URL');
+            assertEqual(entry.status, 'failed', 'entry status');
+            assertEqual(entry.attempts, 1, 'attempt count');
+            assertEqual(entry.lastError, 'fetch failed: HTTP 503', 'failure reason');
+            assertEqual(readFileSync(join(dir, 'input.tsv'), 'utf8'), input, 'input content');
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }

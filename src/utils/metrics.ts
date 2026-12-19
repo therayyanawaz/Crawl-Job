@@ -415,54 +415,140 @@ function statementFor(
 
 // ─── Reading the stored snapshot ──────────────────────────────────────────────
 
-/**
- * The last flushed snapshot, marked 'file' and timestamped honestly.
- * Used by commands that run in their own process (monitor, report) so they
- * report the crawl that actually happened instead of an empty live process.
- */
-export function loadMetricsSnapshot(filePath: string = METRICS_PATH): MetricsSnapshot | null {
+type MetricsSnapshotRead =
+    | { status: 'valid'; snapshot: MetricsSnapshot }
+    | { status: 'missing' }
+    | { status: 'unavailable'; reason: 'unreadable' | 'invalid' };
+
+const persistedCounters = [
+    'requestsStarted', 'requestsSucceeded', 'requestsFailed',
+    'jobsExtracted', 'jobsDeduplicated', 'jobsStored', 'jobsPersistenceFailed',
+    'rateLimitHits', 'proxyFailures', 'requestsPerMinute',
+] as const;
+
+const persistedMeasurements = [
+    'jobsPerMinute', 'avgResponseTimeMs', 'p95ResponseTimeMs', 'peakMemoryMb', 'currentMemoryMb',
+] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCounter(value: unknown): value is number {
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isMeasurement(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isSnapshotTimestamp(value: unknown): value is string {
+    if (typeof value !== 'string') return false;
+    const parts = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+    if (!parts || !Number.isFinite(Date.parse(value))) return false;
+    // Date.parse can normalize impossible days (such as February 30).
+    const day = new Date(parts[1] + 'T00:00:00.000Z');
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === parts[1];
+}
+
+function persistedStageTimings(value: unknown): MetricsSnapshot['stageTimings'] | null {
+    if (value === undefined) return {}; // older snapshots did not have stage timings
+    if (!isRecord(value)) return null;
+    const entries: [string, StageTiming][] = [];
+    for (const [name, timing] of Object.entries(value)) {
+        if (!isRecord(timing)) return null;
+        const { count, p50Ms, p95Ms, maxMs } = timing;
+        if (!isCounter(count) || !isMeasurement(p50Ms) || !isMeasurement(p95Ms) || !isMeasurement(maxMs)) return null;
+        entries.push([name, { count, p50Ms, p95Ms, maxMs }]);
+    }
+    return Object.fromEntries(entries);
+}
+
+function parseMetricsSnapshot(parsed: unknown): MetricsSnapshot | null {
+    if (!isRecord(parsed) || !isSnapshotTimestamp(parsed.snapshotAt) || !isCounter(parsed.requestsStarted)) return null;
+    // Existing writers record live data before flushing; older snapshots omit source.
+    if (parsed.source !== undefined && parsed.source !== 'live' && parsed.source !== 'file') return null;
+    const flushedAt = parsed.flushedAt ?? parsed.snapshotAt;
+    if (!isSnapshotTimestamp(flushedAt)) return null;
+
+    const snapshot = blankSnapshot();
+    for (const key of persistedCounters) {
+        const value = parsed[key];
+        if (value === undefined) continue; // optional fields in older snapshots
+        if (!isCounter(value)) return null;
+        snapshot[key] = value;
+    }
+    for (const key of persistedMeasurements) {
+        const value = parsed[key];
+        if (value === undefined) continue;
+        if (!isMeasurement(value)) return null;
+        snapshot[key] = value;
+    }
+    if (parsed.lastJobExtractedAt !== undefined) {
+        if (!isCounter(parsed.lastJobExtractedAt) || !Number.isFinite(new Date(parsed.lastJobExtractedAt).getTime())) return null;
+        snapshot.lastJobExtractedAt = parsed.lastJobExtractedAt;
+    }
+    const stageTimings = persistedStageTimings(parsed.stageTimings);
+    if (stageTimings === null) return null;
+    const completed = snapshot.requestsSucceeded + snapshot.requestsFailed;
+    const inFlight = Math.max(0, snapshot.requestsStarted - completed);
+    const dedupCandidates = snapshot.jobsExtracted + snapshot.jobsDeduplicated;
+    const ageMinutes = Math.max(0, Math.round((Date.now() - Date.parse(flushedAt)) / 60_000));
+    return {
+        ...snapshot,
+        source: 'file',
+        snapshotAt: parsed.snapshotAt,
+        flushedAt,
+        // Recompute derivatives instead of repeating a stale writer's verdict.
+        requestsInFlight: inFlight,
+        successRatePct: completed > 0 ? Math.round((snapshot.requestsSucceeded / completed) * 100) : null,
+        dedupRatioPct: dedupCandidates > 0
+            ? Math.round((snapshot.jobsDeduplicated / dedupCandidates) * 1000) / 10
+            : null,
+        stageTimings,
+        statement: statementFor('file', completed, inFlight, ageMinutes),
+    };
+}
+
+/** Read historical evidence without conflating a fresh volume and an unusable snapshot. */
+export function readMetricsSnapshot(filePath: string = METRICS_PATH): MetricsSnapshotRead {
     let raw: string;
     try {
-        raw = fs.readFileSync(filePath, 'utf-8');
-    } catch {
-        return null;
+        // A misplaced FIFO should not block the probe. Check the opened object.
+        const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+        try {
+            if (!fs.fstatSync(fd).isFile()) return { status: 'unavailable', reason: 'unreadable' };
+            raw = fs.readFileSync(fd, 'utf-8');
+        } finally {
+            fs.closeSync(fd);
+        }
+    } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+            try {
+                fs.lstatSync(filePath); // a dangling symlink is not a fresh volume
+            } catch (entryErr) {
+                if ((entryErr as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing' };
+            }
+        }
+        return { status: 'unavailable', reason: 'unreadable' };
     }
-    let parsed: Partial<MetricsSnapshot>;
+
+    let parsed: unknown;
     try {
-        parsed = JSON.parse(raw) as Partial<MetricsSnapshot>;
+        parsed = JSON.parse(raw);
     } catch {
-        log.error(`[Metrics] ${filePath} is not valid JSON — it is not a measurement and will be ignored.`);
-        return null;
+        return { status: 'unavailable', reason: 'invalid' };
     }
-    if (typeof parsed.snapshotAt !== 'string' || typeof parsed.requestsStarted !== 'number') {
-        log.error(`[Metrics] ${filePath} does not contain a metrics snapshot — ignored.`);
-        return null;
-    }
-    const flushedIso = typeof parsed.flushedAt === 'string' ? parsed.flushedAt : parsed.snapshotAt;
-    const ageMinutes = Math.max(0, Math.round((Date.now() - Date.parse(flushedIso)) / 60_000));
-    const completed = (parsed.requestsSucceeded ?? 0) + (parsed.requestsFailed ?? 0);
-    const merged = { ...blankSnapshot(), ...parsed } as MetricsSnapshot;
-    // Derived percentages are recomputed from the raw counters: a stale file may
-    // predate a fix or be edited, and a percent that disagrees with its counters
-    // is worse than no percent at all.
-    const dedupCandidates = merged.jobsExtracted + merged.jobsDeduplicated;
-    return {
-        ...merged,
-        source: 'file',
-        // The crawl that produced this file has ended; its uptime is history, not
-        // a current figure, so it is not reported as though it were live.
-        crawlStartedAt: null,
-        uptimeSeconds: null,
-        successRatePct: completed > 0 ? Math.round((merged.requestsSucceeded / completed) * 100) : null,
-        dedupRatioPct: dedupCandidates > 0
-            ? Math.round((merged.jobsDeduplicated / dedupCandidates) * 1000) / 10
-            : null,
-        requestsInFlight: Math.max(0, merged.requestsStarted - merged.requestsSucceeded - merged.requestsFailed),
-        // Older snapshots predate stage timings; absence is not a measurement.
-        stageTimings: typeof parsed.stageTimings === 'object' && parsed.stageTimings !== null ? parsed.stageTimings : {},
-        flushedAt: flushedIso,
-        statement: statementFor('file', completed, merged.requestsInFlight ?? 0, ageMinutes),
-    };
+    const snapshot = parseMetricsSnapshot(parsed);
+    return snapshot === null ? { status: 'unavailable', reason: 'invalid' } : { status: 'valid', snapshot };
+}
+
+/** The last usable flushed snapshot, marked 'file'; otherwise no measurement. */
+export function loadMetricsSnapshot(filePath: string = METRICS_PATH): MetricsSnapshot | null {
+    const result = readMetricsSnapshot(filePath);
+    if (result.status === 'valid') return result.snapshot;
+    if (result.status === 'unavailable') log.error('[Metrics] Stored snapshot is unreadable or invalid; ignored.');
+    return null;
 }
 
 /** A snapshot with nothing measured, so callers can say "unknown". */
