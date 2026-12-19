@@ -1,5 +1,14 @@
 # Provider verification
 
+## Local adapter check
+
+`npm run verify:providers` loads adapter modules and runs URL detection on
+fixed examples. It does not fetch provider feeds or verify live job availability.
+With `-- --json`, the report includes `evidence.mode: "adapter-fixture"`,
+`evidence.liveChecked: false`, and the number of sample detections attempted.
+A module can load without having a matching sample; the count is not the
+number of verified providers. The contract tests below cover response parsing.
+
 ## Last recorded live check
 
 On **18 December 2026 at 20:13 UTC**, the Greenhouse and Lever adapters read two public posting feeds without credentials. Counts are for the response to each request, before filtering or storage.
