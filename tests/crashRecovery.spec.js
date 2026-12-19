@@ -17,6 +17,8 @@ const MODULE = pathToFileURL(path.resolve('dist/utils/persistenceDeadLetter.js')
 
 const tests = [];
 
+const TEST_GUARD = "const guard = async () => ({ check: async () => {}, release: async () => {} });";
+
 const JOB = {
     title: 'Backend Engineer',
     company: 'Example',
@@ -76,8 +78,9 @@ tests.push({
         const replay = path.join(dir, 'replay.mjs');
         writeFileSync(replay, [
             "import { replayFailures, readFailures } from " + JSON.stringify(MODULE) + ";",
+            TEST_GUARD,
             "const before = readFailures().length;",
-            "const summary = await replayFailures({}, async () => ({ outcome: 'inserted' }));",
+            "const summary = await replayFailures({}, async () => ({ outcome: 'inserted' }), guard);",
             "console.log(JSON.stringify({ before, summary }));",
         ].join('\n'), 'utf8');
         const replayed = runNode([replay], { PERSIST_DEAD_LETTER: file });
@@ -103,10 +106,11 @@ tests.push({
             "recordFailure({ ...job, url: job.url + '?2' }, { outcome: 'failed' }, 'corrupt-run');",
             "const fs = await import('node:fs');",
             "fs.appendFileSync(process.env.PERSIST_DEAD_LETTER, '{\"truncated\": ');",
+            TEST_GUARD,
             'const before = readFailures().length;',
-            "const good = await replayFailures({}, async () => ({ outcome: 'already_present' }));",
+            "const good = await replayFailures({}, async () => ({ outcome: 'already_present' }), guard);",
             "const left = fs.readFileSync(process.env.PERSIST_DEAD_LETTER, 'utf8');",
-            "const keep = await replayFailures({}, async () => ({ outcome: 'failed', reason: 'still down' }));",
+            "const keep = await replayFailures({}, async () => ({ outcome: 'failed', reason: 'still down' }), guard);",
             'console.log(JSON.stringify({ before, good, left, keep, reread: readFailures().length }));',
         ].join('\n'), 'utf8');
 

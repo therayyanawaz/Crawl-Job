@@ -140,7 +140,8 @@ tests.push({
         const summary = await replayFailures({ attempts: 1, sleep: async () => {} }, async (job) =>
             job.url.endsWith('/a')
                 ? { outcome: 'inserted', jobId: 1 }
-                : { outcome: 'permanent', reason: 'still invalid' }
+                : { outcome: 'permanent', reason: 'still invalid' },
+            async () => ({ check: async () => {}, release: async () => {} })
         );
         if (summary.attempted !== 2 || summary.recovered !== 1 || summary.remaining !== 1) {
             throw new Error(JSON.stringify(summary));
