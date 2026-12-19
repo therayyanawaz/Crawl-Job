@@ -144,7 +144,12 @@ async function main(): Promise<void> {
         case '--upload':
         case 'upload': {
             log.info('[Maintenance] Command: upload pending archives');
-            await uploadAllPendingArchives();
+            if (dryRun) {
+                log.info('   [dry-run] Skipping upload.');
+                break;
+            }
+            const uploadResult = await uploadAllPendingArchives();
+            if (uploadResult.failed > 0) process.exitCode = 1;
             break;
         }
 
@@ -277,16 +282,17 @@ async function main(): Promise<void> {
 
             // 2. Upload warm archives → cold cloud storage (skipped if disabled)
             log.info('── Phase 2: Upload pending archives to cloud');
-            if (!dryRun) await uploadAllPendingArchives();
-            else log.info('   [dry-run] Skipping upload.');
+            const uploadResult = dryRun ? null : await uploadAllPendingArchives();
+            if (dryRun) log.info('   [dry-run] Skipping upload.');
 
-            // 3. Clean up expired archives — only when phase 1 actually
-            //    completed. Deleting local archives after a failed archive run
-            //    would destroy the only copy of the hot data.
+            // 3. Clean up expired archives only after both prerequisites succeed.
             log.info('── Phase 3: Cleanup expired local archives');
             let deletedArchives = 0;
             if (!dryRun && (archiveResult.errors ?? 0) > 0) {
                 log.error('[Maintenance] ✗ Skipping cleanup: archive phase did not complete.');
+                process.exitCode = 1;
+            } else if ((uploadResult?.failed ?? 0) > 0) {
+                log.error('[Maintenance] ✗ Skipping cleanup: cloud upload or verification did not complete.');
                 process.exitCode = 1;
             } else {
                 const cleanupResult = await cleanupArchives(deleteDays, dryRun);
