@@ -3,10 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const maintenance = resolve('dist/maintenance.js');
+const { backupManifestPayload } = await import('../dist/utils/archiveBackupReceipt.js');
 const bucket = 'fixture-bucket';
 const fixtureEndpoint = 'https://storage.invalid';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -17,21 +18,32 @@ const fakeCloud = [
     'import http from "node:http";',
     'import https from "node:https";',
     'import { syncBuiltinESMExports } from "node:module";',
-    'let payload;',
+    'const objects = new Map();',
     'http.request = https.request = (options, receive) => {',
     '  fs.appendFileSync(process.env.FIXTURE_NETWORK_TRACE, options.method + "\\n");',
     '  const mode = process.env.FIXTURE_NETWORK_MODE;',
     '  if (!mode) throw new Error("offline upload fixture rejected the request");',
     '  const request = new EventEmitter();',
-    '  request.write = (buffer) => { payload = Buffer.from(buffer); };',
+    '  const isManifest = options.path.endsWith(".manifest.json");',
+    '  request.write = (buffer) => {',
+    '    const payload = Buffer.from(buffer);',
+    '    objects.set(options.path, payload);',
+    '    if (process.env.FIXTURE_OBJECTS) {',
+    '      const filename = options.path.split("/").at(-1);',
+    '      fs.writeFileSync(process.env.FIXTURE_OBJECTS + "/" + filename, payload);',
+    '    }',
+    '  };',
     '  request.end = () => queueMicrotask(() => {',
     '    const response = new EventEmitter();',
     '    response.statusCode = 200;',
     '    response.headers = {};',
     '    if (options.method === "HEAD") {',
-    '      if (mode !== "missing-size") response.headers["content-length"] = String(payload.length);',
+    '      const payload = objects.get(options.path);',
+    '      if (!payload) throw new Error("HEAD checked the wrong object key");',
+    '      if (mode !== "missing-size" && !(isManifest && mode === "missing-manifest-size")) response.headers["content-length"] = String(payload.length);',
     '      response.headers.etag = mode === "missing-multipart-digest" ? "abc-2" : createHash("md5").update(payload).digest("hex");',
     '    }',
+    '    if (isManifest && options.method === "PUT" && mode === "manifest-put-error") response.statusCode = 503;',
     '    receive(response);',
     '    response.emit("end");',
     '  });',
@@ -46,15 +58,23 @@ function createFixture(run) {
         const storage = join(root, 'storage');
         const archiveDir = join(storage, 'archives', '2026', '01');
         const trace = join(root, 'network-trace');
+        const objects = join(root, 'objects');
+        mkdirSync(objects);
         const mock = join(root, 'network-mock.mjs');
         mkdirSync(archiveDir, { recursive: true });
         writeFileSync(mock, fakeCloud);
         const archive = (name, options = {}) => {
-            const current = options.bytes ?? 'archive-v1';
-            const sealed = options.sealedBytes ?? current;
             const file = join(archiveDir, name + '.tar.gz');
             const manifestPath = join(archiveDir, name + '.manifest.json');
-            writeFileSync(file, current);
+            const fixtureData = '{"title":"fixture data"}\n';
+            if (options.bytes !== undefined) writeFileSync(file, options.bytes);
+            else {
+                const shard = join(root, '000001.json');
+                writeFileSync(shard, fixtureData);
+                const tar = spawnSync('tar', ['-czf', file, '000001.json'], { cwd: root, encoding: 'utf8' });
+                assert.equal(tar.status, 0, tar.stderr);
+            }
+            const sealed = options.sealedBytes ?? readFileSync(file);
             const old = new Date(Date.now() - 180 * 86_400_000);
             utimesSync(file, old, old);
             const record = {
@@ -62,15 +82,24 @@ function createFixture(run) {
                 archiveSizeBytes: Buffer.byteLength(sealed),
                 archiveSha256: sha(sealed),
                 totalRecords: 42,
+                files: [{ originalPath: 'datasets/default/000001.json', sizeBytes: Buffer.byteLength(fixtureData), sha256: sha(fixtureData) }],
             };
-            if (options.stamp) Object.assign(record, {
-                uploadReceiptVersion: 2,
+            if (options.stamp) {
+                const archiveKey = 'archives/2026/01/' + name + '.tar.gz';
+                const body = backupManifestPayload({ fields: record }, archiveKey);
+                Object.assign(record, {
+                uploadReceiptVersion: 3,
+                uploadedManifestBytes: body.length,
+                uploadedManifestSha256: sha(body),
+                uploadedManifestDestinationSha256: sha(fixtureEndpoint + '/' + bucket + '/' + archiveKey.replace(/\.tar\.gz$/, '.manifest.json')),
+
                 uploadedAt: '2020-01-05T10:01:00Z',
                 s3Key: 's3://' + bucket + '/archives/2026/01/' + name + '.tar.gz',
                 uploadedBytes: Buffer.byteLength(sealed),
                 uploadedSha256: sha(sealed),
                 uploadedDestinationSha256: sha(fixtureEndpoint + '/' + bucket + '/archives/2026/01/' + name + '.tar.gz'),
-            });
+                });
+            }
             Object.assign(record, options.fields);
             if (options.manifest !== false) writeFileSync(manifestPath, JSON.stringify(record));
             return { file, manifestPath };
@@ -93,6 +122,7 @@ function createFixture(run) {
                     S3_SECRET_KEY: 'synthetic-secret-not-a-credential',
                     S3_ENDPOINT: fixtureEndpoint,
                     FIXTURE_NETWORK_TRACE: trace,
+                    FIXTURE_OBJECTS: objects,
                     ...config,
                 },
             });
@@ -100,7 +130,7 @@ function createFixture(run) {
             return { status: result.status, output: result.stdout + result.stderr };
         };
         const calls = () => existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n') : [];
-        run({ archive, cli, calls });
+        run({ archive, cli, calls, root, storage, objects });
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -208,27 +238,32 @@ export default [
     })),
     {
         name: 'a verified fake upload stamps a reusable receipt and a second run makes no request',
-        run: () => createFixture(({ archive, cli, calls }) => {
+        run: () => createFixture(({ archive, cli, calls, objects }) => {
             const target = archive('fresh-receipt');
             const before = JSON.parse(readFileSync(target.manifestPath, 'utf8'));
             const first = cli(['upload'], { FIXTURE_NETWORK_MODE: 'success' });
             assert.equal(first.status, 0, first.output);
             const {
-                uploadReceiptVersion, uploadedAt, s3Key, uploadedSha256, uploadedBytes, uploadedDestinationSha256, ...manifest
+                uploadReceiptVersion, uploadedAt, s3Key, uploadedSha256, uploadedBytes, uploadedDestinationSha256,
+                uploadedManifestBytes, uploadedManifestSha256, uploadedManifestDestinationSha256, ...manifest
             } =
                 JSON.parse(readFileSync(target.manifestPath, 'utf8'));
-            assert.equal(uploadReceiptVersion, 2);
+            assert.equal(uploadReceiptVersion, 3);
             assert.equal(uploadedDestinationSha256, sha(fixtureEndpoint + '/' + bucket + '/archives/2026/01/fresh-receipt.tar.gz'));
             assert.ok(Number.isFinite(Date.parse(uploadedAt)));
             assert.equal(s3Key, 's3://fixture-bucket/archives/2026/01/fresh-receipt.tar.gz');
             assert.equal(uploadedSha256, before.archiveSha256);
             assert.equal(uploadedBytes, before.archiveSizeBytes);
+            const cloudManifest = readFileSync(join(objects, 'fresh-receipt.manifest.json'));
+            assert.equal(uploadedManifestBytes, cloudManifest.length);
+            assert.equal(uploadedManifestSha256, sha(cloudManifest));
+            assert.equal(uploadedManifestDestinationSha256, sha(fixtureEndpoint + '/' + bucket + '/archives/2026/01/fresh-receipt.manifest.json'));
             assert.deepEqual(manifest, before);
             assert.ok(!readdirSync(dirname(target.manifestPath)).some((entry) => entry.endsWith('.tmp')));
-            assert.deepEqual(calls(), ['PUT', 'HEAD']);
+            assert.deepEqual(calls(), ['PUT', 'HEAD', 'PUT', 'HEAD']);
             const second = cli(['upload'], { FIXTURE_NETWORK_MODE: 'success' });
             assert.equal(second.status, 0, second.output);
-            assert.deepEqual(calls(), ['PUT', 'HEAD']);
+            assert.deepEqual(calls(), ['PUT', 'HEAD', 'PUT', 'HEAD']);
             const preview = cli(['cleanup', '--dry-run']);
             assert.match(preview.output, /Would delete 1 archive/);
             assert.equal(existsSync(target.file), true);
@@ -280,7 +315,7 @@ export default [
             const upload = cli(['upload'], { S3_ENDPOINT: firstEndpoint, S3_REGION: region, FIXTURE_NETWORK_MODE: 'success' });
             assert.equal(upload.status, 0, upload.output);
             const stored = JSON.parse(readFileSync(target.manifestPath, 'utf8'));
-            assert.equal(stored.uploadReceiptVersion, 2);
+            assert.equal(stored.uploadReceiptVersion, 3);
             assert.equal(stored.uploadedDestinationSha256, sha(expectedUrl));
             assert.doesNotMatch(JSON.stringify(stored), /https?:|gateway|synthetic-secret/);
             const same = cli(['cleanup', '--dry-run'], { S3_ENDPOINT: equivalentEndpoint, S3_REGION: region });
@@ -290,7 +325,7 @@ export default [
                 assert.match(otherRegion.output, /Would delete 0 archive/);
             }
             assert.equal(existsSync(target.file), true);
-            assert.deepEqual(calls(), ['PUT', 'HEAD']);
+            assert.deepEqual(calls(), ['PUT', 'HEAD', 'PUT', 'HEAD']);
         }),
     })),
     ...[
@@ -315,6 +350,118 @@ export default [
             assert.deepEqual(calls(), []);
         }),
     })),
+    {
+        name: 'archive-only receipt remains local without blocking a fresh pair',
+        run: () => createFixture(({ archive, cli, calls }) => {
+            const old = archive('archive-only', { stamp: true, fields: { uploadReceiptVersion: 2 } });
+            const fresh = archive('fresh');
+            const upload = cli(['upload'], { FIXTURE_NETWORK_MODE: 'success' });
+            assert.equal(upload.status, 0, upload.output);
+            assert.deepEqual(calls(), ['PUT', 'HEAD', 'PUT', 'HEAD']);
+            assert.equal(JSON.parse(readFileSync(old.manifestPath, 'utf8')).uploadReceiptVersion, 2);
+            assert.equal(JSON.parse(readFileSync(fresh.manifestPath, 'utf8')).uploadReceiptVersion, 3);
+            assert.equal(cli(['cleanup']).status, 0);
+            assert.equal(existsSync(old.file), true);
+            assert.equal(existsSync(old.manifestPath), true);
+            assert.equal(existsSync(fresh.file), false);
+        }),
+    },
+    {
+        name: 'a sealed tar with a stale shard checksum cannot be sent to cloud',
+        run: () => createFixture(({ archive, cli, calls }) => {
+            const target = archive('restore-divergence');
+            const manifest = JSON.parse(readFileSync(target.manifestPath, 'utf8'));
+            manifest.files[0].sha256 = sha('stale shard description');
+            writeFileSync(target.manifestPath, JSON.stringify(manifest));
+            const result = cli(['upload'], { FIXTURE_NETWORK_MODE: 'success' });
+            assert.equal(result.status, 1, result.output);
+            assert.match(result.output, /local backup pair did not restore/);
+            assert.equal(existsSync(target.file), true);
+            assert.deepEqual(calls(), []);
+        }),
+    },
+    {
+        name: 'a changed restore manifest cannot authorize retention',
+        run: () => createFixture(({ archive, cli, calls }) => {
+            const target = archive('changed-manifest', { stamp: true });
+            const manifest = JSON.parse(readFileSync(target.manifestPath, 'utf8'));
+            manifest.files[0].sha256 = sha('unexpected replacement');
+            writeFileSync(target.manifestPath, JSON.stringify(manifest));
+            const cleanup = cli(['cleanup']);
+            assert.equal(cleanup.status, 0, cleanup.output);
+            assert.match(cleanup.output, /does not prove the matching restore manifest/);
+            assert.equal(existsSync(target.file), true);
+            assert.equal(existsSync(target.manifestPath), true);
+            assert.deepEqual(calls(), []);
+        }),
+    },
+    ...[['manifest-put-error', ['PUT', 'HEAD', 'PUT']], ['missing-manifest-size', ['PUT', 'HEAD', 'PUT', 'HEAD']]].map(([mode, expected]) => ({
+        name: 'incomplete remote pair is held locally: ' + mode,
+        run: () => createFixture(({ archive, cli, calls }) => {
+            const target = archive('incomplete-pair');
+            const before = readFileSync(target.manifestPath);
+            const result = cli(['maintenance'], { FIXTURE_NETWORK_MODE: mode });
+            assert.equal(result.status, 1, result.output);
+            assert.match(result.output, /Skipping cleanup.*upload/);
+            assert.deepEqual(calls(), expected);
+            assert.equal(existsSync(target.file), true);
+            assert.deepEqual(readFileSync(target.manifestPath), before);
+        }),
+    })),
+    {
+        name: 'restores the data after local archive and manifest removal using the actual backed-up pair',
+        run: () => createFixture(({ cli, storage, root, objects, calls }) => {
+            const dataDir = join(storage, 'datasets', 'default');
+            mkdirSync(dataDir, { recursive: true });
+            const shards = new Map([['000000001.json','{"title":"fixture one"}\n'], ['000000002.json','{"title":"fixture two"}\n']]);
+            for (const [file, content] of shards) {
+                const shard = join(dataDir, file);
+                writeFileSync(shard, content);
+                const old = new Date(Date.now() - 180 * 86_400_000);
+                utimesSync(shard, old, old);
+            }
+            const made = cli(['archive']);
+            assert.equal(made.status, 0, made.output);
+            assert.deepEqual(readdirSync(dataDir), []);
+            assert.equal(cli(['upload'], { FIXTURE_NETWORK_MODE: 'success' }).status, 0);
+            assert.deepEqual(calls(), ['PUT', 'HEAD', 'PUT', 'HEAD']);
+            const archiveName = readdirSync(objects).find(file => file.endsWith('.tar.gz'));
+            assert.ok(archiveName);
+            const manifestName = archiveName.replace(/\.tar\.gz$/, '.manifest.json');
+            assert.deepEqual(readdirSync(objects).sort(), [archiveName, manifestName].sort());
+            const cloudManifest = JSON.parse(readFileSync(join(objects, manifestName), 'utf8'));
+            assert.equal(cloudManifest.archivePath, basename(archiveName));
+            assert.equal(Object.hasOwn(cloudManifest, 'uploadedAt'), false);
+            const within = readdirSync(join(storage, 'archives')).flatMap(year =>
+                readdirSync(join(storage, 'archives', year)).map(month => join(storage, 'archives', year, month)));
+            const liveArchive = within.map(dir => join(dir, archiveName)).find(file => existsSync(file));
+            assert.ok(liveArchive);
+            const oldArchive = new Date(Date.now() - 180 * 86_400_000);
+            utimesSync(liveArchive, oldArchive, oldArchive);
+            const advanced = cli(['cleanup']);
+
+            assert.equal(advanced.status, 0, advanced.output);
+            assert.match(advanced.output, /Deleted: 1 archives/);
+            const target = join(root, 'restore');
+            const archived = join(objects, archiveName);
+            const preview = cli(['archive:restore', archived, '--to=' + target, '--dry-run']);
+            assert.equal(preview.status, 0, preview.output);
+            assert.equal(existsSync(target), false);
+            for (const args of [
+                ['archive:restore', archived, '--to'],
+                ['archive:restore', archived, '--to', target, '--to=' + target],
+                ['archive:restore', archived, '--to', target, '--unknown'],
+                ['archive:restore', archived, archived, '--to', target],
+            ]) {
+                const invalid = cli(args);
+                assert.equal(invalid.status, 2, invalid.output);
+                assert.equal(existsSync(target), false);
+            }
+            const restored = cli(['archive:restore', join(objects, archiveName), '--to', target]);
+            assert.equal(restored.status, 0, restored.output);
+            for (const [name, content] of shards) assert.equal(readFileSync(join(target, name), 'utf8'), content);
+        }),
+    },
     {
         name: 'a symlink cannot supply a cloud receipt',
         run: () => {

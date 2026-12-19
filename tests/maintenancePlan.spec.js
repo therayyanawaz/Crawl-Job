@@ -121,6 +121,7 @@ tests.push({
         if (parity.status !== 'warn') throw new Error('unbacked and drifted archives were not flagged: ' + parity.message);
         if (!/1 missing_remote/.test(parity.message)) throw new Error('missing backups not counted: ' + parity.message);
         if (!/1 size_mismatch/.test(parity.message)) throw new Error('size drift not counted: ' + parity.message);
+        if (!/Cloud availability was not checked/.test(parity.message)) throw new Error('local claims were presented as verified cloud state');
 
         const fixed = await reconcileAll(true);
         const after = readFileSync(pipeline, 'utf8');

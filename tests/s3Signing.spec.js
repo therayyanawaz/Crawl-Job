@@ -90,13 +90,20 @@ tests.push({
         const source = readFileSync('src/utils/cloudUpload.ts', 'utf8');
         const body = source.slice(source.indexOf('export async function uploadArchive('),
             source.indexOf('export async function uploadAllPendingArchives('));
-        const orderedSteps = ['buildPutRequest({', 'await headObject(', 'observed.contentLength',
-            'compareBackupIdentity(', 'uploadReceiptVersion: UPLOAD_RECEIPT_VERSION', 'fs.renameSync(tmp, manifestPath)'];
-        let previous = -1;
-        for (const step of orderedSteps) {
-            const at = body.indexOf(step);
-            if (at <= previous) throw new Error('upload receipt step missing or out of order: ' + step);
-            previous = at;
+        const verify = source.slice(source.indexOf('async function storeVerifiedObject('),
+            source.indexOf('export async function uploadArchive('));
+        for (const [section, steps] of [
+            [verify, ['buildPutRequest({', 'await requestWith(', 'await headObject(',
+                'observed.contentLength', 'compareBackupIdentity(']],
+            [body, ['await storeVerifiedObject(objectKey', 'await storeVerifiedObject(destinations.manifestKey',
+                'uploadReceiptVersion: UPLOAD_RECEIPT_VERSION', 'fs.renameSync(tmp, manifestPath)']],
+        ]) {
+            let previous = -1;
+            for (const step of steps) {
+                const at = section.indexOf(step);
+                if (at <= previous) throw new Error('upload receipt step missing or out of order: ' + step);
+                previous = at;
+            }
         }
         if (/function buildSigningKey/.test(source)) throw new Error('a second, hand-rolled signer is still present');
         if (!/signRequest\(/.test(source)) throw new Error('uploader does not use the shared signer');
