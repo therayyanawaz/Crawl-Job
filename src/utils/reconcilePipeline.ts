@@ -402,9 +402,8 @@ interface VerifyReport {
  * not modify any files unless fixMode is true.
  */
 /**
- * Local archives against the backup each manifest claims. A manifest with no
- * uploadedAt means the archive has no remote copy, which is reported rather
- * than assumed away.
+ * Local archive sizes against historical claims in manifests, not live cloud objects. No
+ * uploadedAt means there is no local upload claim; it does not prove a remote copy is absent.
  */
 function archiveParityCheck(): VerifyCheck {
     if (!existsSync(ARCHIVES_ROOT)) {
@@ -435,7 +434,7 @@ function archiveParityCheck(): VerifyCheck {
         return {
             name: 'Archive backup parity',
             status: 'pass',
-            message: `${parity.localCount} local archive(s), all backed up and matching.`,
+            message: `${parity.localCount} local archive(s), all match local upload metadata; cloud availability and restore manifests were not checked.`,
         };
     }
     const counts = parity.mismatches.reduce<Record<string, number>>((acc, m) => {
@@ -446,7 +445,7 @@ function archiveParityCheck(): VerifyCheck {
     return {
         name: 'Archive backup parity',
         status: 'warn',
-        message: `${parity.localCount} local archive(s), ${parity.remoteCount} backed up: ${detail}.`,
+        message: `${parity.localCount} local archive(s), ${parity.remoteCount} with local upload claims: ${detail}. Cloud availability was not checked.`,
     };
 }
 

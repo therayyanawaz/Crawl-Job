@@ -2,16 +2,17 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, type Stats } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { relative, sep } from 'node:path';
-import { MANIFEST_VERSION } from './archiveIntegrity.js';
+import { posix, relative, sep } from 'node:path';
+import { isUnsafeMemberPath, MANIFEST_VERSION, manifestPathFor } from './archiveIntegrity.js';
 import { objectUrl, sha256Hex } from './s3Signing.js';
 
 const DIGEST = /^[a-f0-9]{64}$/i;
-// Only version 2 proves which configured destination was verified by HEAD.
-export const UPLOAD_RECEIPT_VERSION = 2;
+// Version 3 proves both objects needed for an independent restore.
+export const UPLOAD_RECEIPT_VERSION = 3;
 export const DEFAULT_S3_REGION = 'ap-south-1';
 const RECEIPT_FIELDS = [
-    'uploadReceiptVersion', 'uploadedAt', 's3Key', 'uploadedBytes', 'uploadedSha256', 'uploadedDestinationSha256',
+    'uploadReceiptVersion', 'uploadedAt', 's3Key', 'uploadedBytes', 'uploadedSha256', 'uploadedDestinationSha256', 'uploadedManifestSha256', 'uploadedManifestBytes',
+    'uploadedManifestDestinationSha256',
 ] as const;
 
 export interface StoredManifest {
@@ -26,7 +27,7 @@ export interface ArchiveSeal {
 
 export type LocalBackupReceipt =
     | { status: 'verified' }
-    | { status: 'missing' | 'invalid'; reason: string };
+    | { status: 'missing' | 'invalid' | 'legacy'; reason: string };
 
 export function regularFileStat(file: string, label: string): Stats {
     const stat = lstatSync(file);
@@ -93,7 +94,7 @@ export function archiveObjectKey(storageRoot: string, archivePath: string): stri
     return key;
 }
 
-interface BackupDestination {
+export interface BackupDestination {
     s3Key: string;
     url: URL;
     sha256: string;
@@ -130,6 +131,45 @@ export function archiveBackupDestination(
     return { s3Key: 's3://' + bucket + '/' + key, url, sha256: sha256Hex(url.href) };
 }
 
+/** A stable, portable restore manifest with no local receipt or endpoint metadata. */
+export function backupManifestPayload(manifest: StoredManifest, archiveKey: string): Buffer {
+    const { archiveSizeBytes, archiveSha256, createdAt, compressionRatio, totalRecords, totalOriginalBytes, files } =
+        manifest.fields;
+    if (!Array.isArray(files) || files.length === 0) throw new Error('archive manifest has no restore members');
+    const names = new Set<string>();
+    const entries = files.map((entry: unknown) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('archive restore member is malformed');
+        const { originalPath, sizeBytes, recordCount, mtimeIso, sha256 } = entry as Record<string, unknown>;
+        if (typeof originalPath !== 'string' || !/^datasets\/default\/[A-Za-z0-9._-]+\.json$/.test(originalPath) ||
+            isUnsafeMemberPath(originalPath) || names.has(originalPath) ||
+            typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0 ||
+            typeof sha256 !== 'string' || !DIGEST.test(sha256)) {
+            throw new Error('archive restore member lacks a unique path, size or checksum');
+        }
+        names.add(originalPath);
+        return { originalPath, sizeBytes, recordCount: typeof recordCount === 'number' ? recordCount : undefined,
+            mtimeIso: typeof mtimeIso === 'string' ? mtimeIso : undefined, sha256: sha256.toLowerCase() };
+    });
+    return Buffer.from(JSON.stringify({
+        manifestVersion: MANIFEST_VERSION, createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+        archivePath: posix.basename(archiveKey), archiveSizeBytes, archiveSha256,
+        compressionRatio: typeof compressionRatio === 'string' ? compressionRatio : undefined,
+        totalRecords: typeof totalRecords === 'number' ? totalRecords : undefined,
+        totalOriginalBytes: typeof totalOriginalBytes === 'number' ? totalOriginalBytes : undefined,
+        files: entries,
+    }, null, 2), 'utf8');
+}
+
+export function archiveBackupPair(bucket: string, key: string, region: string, endpoint: string) {
+    return {
+        key,
+        archive: archiveBackupDestination(bucket, key, region, endpoint),
+        manifestKey: manifestPathFor(key),
+        manifest: archiveBackupDestination(bucket, manifestPathFor(key), region, endpoint),
+    };
+}
+export type BackupPair = ReturnType<typeof archiveBackupPair>;
+
 function validReceiptTime(value: unknown): boolean {
     if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return false;
     const time = Date.parse(value);
@@ -141,19 +181,19 @@ function validReceiptTime(value: unknown): boolean {
 export function classifyBackupReceipt(
     manifest: StoredManifest,
     seal: ArchiveSeal,
-    destination: BackupDestination,
+    destinations: BackupPair,
 ): LocalBackupReceipt {
     const fields = manifest.fields;
     if (!RECEIPT_FIELDS.some((field) => Object.hasOwn(fields, field))) {
         return { status: 'missing', reason: 'no verified cloud receipt' };
     }
-    if (fields.uploadReceiptVersion !== UPLOAD_RECEIPT_VERSION) {
-        return { status: 'invalid', reason: 'cloud receipt predates strict upload verification for this destination or has an unsupported version' };
+    if (fields.uploadReceiptVersion !== UPLOAD_RECEIPT_VERSION && fields.uploadReceiptVersion !== 2) {
+        return { status: 'invalid', reason: 'cloud receipt predates strict upload verification for both restore objects or has an unsupported version' };
     }
     if (!validReceiptTime(fields.uploadedAt)) {
         return { status: 'invalid', reason: 'cloud receipt timestamp is missing or invalid' };
     }
-    if (fields.s3Key !== destination.s3Key || fields.uploadedDestinationSha256 !== destination.sha256) {
+    if (fields.s3Key !== destinations.archive.s3Key || fields.uploadedDestinationSha256 !== destinations.archive.sha256) {
         return { status: 'invalid', reason: 'cloud receipt records a different or unknown backup destination' };
     }
     if (fields.uploadedBytes !== seal.bytes) {
@@ -162,6 +202,15 @@ export function classifyBackupReceipt(
     if (typeof fields.uploadedSha256 !== 'string' || !DIGEST.test(fields.uploadedSha256) ||
         fields.uploadedSha256.toLowerCase() !== seal.sha256) {
         return { status: 'invalid', reason: 'cloud receipt checksum is missing or differs from the manifest' };
+    }
+    if (fields.uploadReceiptVersion === 2) {
+        return { status: 'legacy', reason: 'archive-only receipt does not prove a remote restore manifest' };
+    }
+    const uploadedManifest = backupManifestPayload(manifest, destinations.key);
+    if (fields.uploadedManifestBytes !== uploadedManifest.length ||
+        fields.uploadedManifestSha256 !== sha256Hex(uploadedManifest) ||
+        fields.uploadedManifestDestinationSha256 !== destinations.manifest.sha256) {
+        return { status: 'invalid', reason: 'cloud receipt does not prove the matching restore manifest' };
     }
     return { status: 'verified' };
 }

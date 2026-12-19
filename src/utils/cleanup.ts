@@ -30,7 +30,7 @@ import { log } from 'crawlee';
 import { buildPlan, executePlan } from './operationPlan.js';
 import { manifestPathFor } from './archiveIntegrity.js';
 import {
-    archiveBackupDestination, archiveObjectKey, assertFileUnchanged, classifyBackupReceipt, DEFAULT_S3_REGION,
+    archiveBackupPair, archiveObjectKey, assertFileUnchanged, classifyBackupReceipt, DEFAULT_S3_REGION,
     readArchiveSeal, readStoredManifest, regularFileStat, verifyLocalArchive,
 } from './archiveBackupReceipt.js';
 import { validateRetentionDays } from './retention.js';
@@ -162,7 +162,7 @@ export async function cleanupArchives(
             // Only hash archives that could otherwise be deleted.
             if (!cloudGuard || !isPastRetention(candidate)) continue;
             const seal = readArchiveSeal(manifest, stat.size);
-            const destination = archiveBackupDestination(
+            const destination = archiveBackupPair(
                 process.env.S3_BUCKET ?? '',
                 archiveObjectKey(STORAGE_DIR, archivePath),
                 process.env.S3_REGION ?? DEFAULT_S3_REGION,
