@@ -76,6 +76,8 @@ dataset/
 data/raw/
 data/processed/
 data/cache/ats-scan.pending.json
+.crawl-job-tracker.lock.sqlite*
+*.pre-reconcile*.bak
 runs/
 wandb/
 mlruns/
