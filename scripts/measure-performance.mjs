@@ -22,6 +22,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE_PATH = path.join(ROOT, 'docs', 'performance-baseline.json');
 const HISTORY_PATH = path.join(ROOT, 'docs', 'performance-history.jsonl');
 const ITERATIONS = Number(process.env.PERF_ITERATIONS ?? 300);
+const WORKLOAD_KIND = 'generated-local-pipeline-v1';
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, 'dist', rel)).href);
 
@@ -119,6 +120,9 @@ async function measure() {
 async function main() {
     const asJson = process.argv.includes('--json');
     const update = process.argv.includes('--update');
+    if (!Number.isSafeInteger(ITERATIONS) || ITERATIONS <= 0) {
+        throw new Error('PERF_ITERATIONS must be a positive integer');
+    }
     const shared = await load('utils/performanceBudget.js');
 
     const result = await measure();
@@ -132,18 +136,23 @@ async function main() {
         reportValidationP95Ms: { values: [result.kpi.reportValidationP95Ms], direction: 'lower_is_better', source: 'measured stage' },
     };
 
-    const budgets = shared.deriveBudgets(observations);
-    const verdicts = shared.evaluateBudgets(result.kpi, budgets);
+    const context = {
+        environment: shared.environmentNote(),
+        workload: { kind: WORKLOAD_KIND, iterations: result.iterations },
+    };
+    const metrics = Object.fromEntries(Object.entries(observations).map(([metric, group]) => [metric, group.direction]));
+    const { comparison, budgets, verdicts } = shared.compareMeasuredBudgets(result.kpi, metrics, previous, context);
+    const nextBaselineBudgets = update ? shared.deriveBudgets(observations) : undefined;
 
-    if (update) {
+    if (nextBaselineBudgets) {
         shared.saveBaseline(BASELINE_PATH, {
             version: 1,
             generatedAt: result.generatedAt,
             // The stages are real code on real input; what is not real is a live
             // crawl with network, providers and thousands of pages. Say so.
-            provenance: previous ? 'measured' : 'measured',
-            environment: shared.environmentNote(),
-            budgets,
+            provenance: 'measured',
+            ...context,
+            budgets: nextBaselineBudgets,
             refresh: 'node scripts/measure-performance.mjs --update (rebuild first: npm run build)',
         });
         mkdirSync(path.dirname(HISTORY_PATH), { recursive: true });
@@ -151,7 +160,7 @@ async function main() {
     }
 
     if (asJson) {
-        console.log(JSON.stringify({ result, budgets, verdicts }, null, 2));
+        console.log(JSON.stringify({ result, budgets, verdicts, comparison, nextBaselineBudgets }, null, 2));
         return;
     }
     console.log('Measured ' + result.iterations + ' iterations on ' + process.platform + '-' + process.arch + ', ' + process.version);
@@ -162,6 +171,9 @@ async function main() {
         console.log(name.padEnd(24) + '  ' + String(s.p50Ms).padStart(8) + '  ' + String(s.p95Ms).padStart(8) + '  ' + String(s.maxMs).padStart(8));
     }
     console.log('');
+    console.log(comparison.status === 'compared'
+        ? 'Compared with measured baseline from ' + comparison.baselineGeneratedAt
+        : 'No comparable measured baseline: ' + comparison.reason);
     for (const v of verdicts) {
         console.log('  ' + v.status.padEnd(7) + ' ' + v.metric.padEnd(22) + ' ' + String(v.value).padStart(8) + '  - ' + v.note);
     }
