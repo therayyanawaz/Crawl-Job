@@ -75,6 +75,7 @@ datasets/
 dataset/
 data/raw/
 data/processed/
+data/cache/ats-scan.pending.json
 runs/
 wandb/
 mlruns/
