@@ -18,7 +18,7 @@
  */
 
 import { log } from 'crawlee';
-import { currentOrStoredSnapshot, MetricsSnapshot } from './metrics.js';
+import { currentOrStoredSnapshot, type MetricsSnapshot } from './metrics.js';
 import { healthReportFile } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -153,23 +153,27 @@ function checkDataAvailable(s: MetricsSnapshot): HealthCheck {
     };
 }
 
+/** A small sample is measured, but not enough to judge the crawl's success rate. */
+export function hasEnoughCompletedRequests(snapshot: MetricsSnapshot): boolean {
+    return snapshot.requestsSucceeded + snapshot.requestsFailed >= 5;
+}
+
 function checkSuccessRate(s: MetricsSnapshot): HealthCheck {
     const name = 'success_rate';
     const total = s.requestsSucceeded + s.requestsFailed;
     const rate = s.successRatePct;
 
-    // No completed request means the rate is unknown, not perfect.
+    // Insufficient data is normal for a live crawl but cannot pass a historical verdict.
     if (rate === null) {
         return {
-            name, passed: true, severity: 'warning',
+            name, passed: s.source !== 'file', severity: 'warning',
             reason: 'No request has completed yet — the success rate is unknown', value: 'N/A', threshold: 'N/A'
         };
     }
 
-    // Not enough data yet — skip
-    if (total < 5) {
+    if (!hasEnoughCompletedRequests(s)) {
         return {
-            name, passed: true, severity: 'warning',
+            name, passed: s.source !== 'file', severity: 'warning',
             reason: `Insufficient data (${total} completed request(s)) — ${rate}% so far is not yet a verdict`,
             value: rate, threshold: 'N/A'
         };
@@ -337,8 +341,11 @@ function checkZeroJobsEarlyRun(s: MetricsSnapshot): HealthCheck {
 export function getHealthStatus(snapshotPath?: string): HealthReport {
     // A separate process (monitor, report) measures nothing itself, so it reads
     // the crawl that actually happened instead of judging an empty process.
-    const snapshot = currentOrStoredSnapshot(snapshotPath);
+    return evaluateHealthSnapshot(currentOrStoredSnapshot(snapshotPath));
+}
 
+/** Evaluate the already-read snapshot so a probe does not read it twice. */
+export function evaluateHealthSnapshot(snapshot: MetricsSnapshot): HealthReport {
     const checks: HealthCheck[] = [
         checkDataAvailable(snapshot),
         checkSuccessRate(snapshot),

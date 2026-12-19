@@ -85,6 +85,11 @@ const poolConfig: ConstructorParameters<typeof Pool>[0] = connectionString
 
 export const pool = new Pool(poolConfig);
 
+/** A session scoped lock must not borrow the last slot from the persistence pool. */
+export function createLockClient(): pkg.Client {
+    return new pkg.Client(poolConfig);
+}
+
 // Propagate unexpected pool errors to stderr instead of crashing the process
 pool.on('error', (err) => {
     console.error('[DB] Unexpected pool error:', err.message);

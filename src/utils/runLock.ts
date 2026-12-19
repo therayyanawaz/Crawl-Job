@@ -8,7 +8,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { pool } from './db.js';
+import { createLockClient, pool } from './db.js';
 
 export interface WriterLock {
     acquired: boolean;
@@ -47,5 +47,38 @@ export async function acquireSingleWriter(kind = 'crawl'): Promise<WriterLock> {
                 client.release();
             }
         },
+    };
+}
+
+
+export interface ReplayGuard {
+    check(): Promise<void>;
+    release(): Promise<void>;
+}
+
+/** The crawler already holds this namespace for the lifetime of ingestion. */
+export async function acquireReplayGuard(createClient = createLockClient): Promise<ReplayGuard> {
+    const client = createClient();
+    let lost = false;
+    const markLost = () => { lost = true; };
+    client.on('error', markLost);
+    client.on('end', markLost);
+    try {
+        await client.connect();
+        const result = await client.query<{ ok: boolean }>(
+            'SELECT pg_try_advisory_lock($1) AS ok', [advisoryKey('crawl')]
+        );
+        if (!result.rows[0]?.ok) throw new Error('Another crawl or replay holds the writer lock.');
+    } catch (error) {
+        await client.end().catch(() => {});
+        throw error;
+    }
+    return {
+        async check() {
+            if (!lost) await client.query('SELECT 1');
+            if (lost) throw new Error('Replay lost the writer lock; leaving the queue untouched.');
+        },
+        // Ending this dedicated session releases the lock even after query errors.
+        release: () => client.end(),
     };
 }
