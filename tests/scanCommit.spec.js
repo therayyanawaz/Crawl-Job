@@ -108,7 +108,8 @@ async function withScanFiles(run) {
     const os = await import('node:os');
     const path = await import('node:path');
     const sc = await import('../dist/utils/scanCommit.js');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crawl-recovery-'));
+    // Keep failure-injection paths physical even when the OS aliases its temporary directory.
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'crawl-recovery-')));
     const paths = {
         pipeline: path.join(dir, 'data', 'pipeline.md'),
         history: path.join(dir, 'data', 'scan-history.tsv'),
@@ -275,6 +276,125 @@ tests.push({
         assert.deepEqual(sc.commitScanBatch(paths, [next], pendingDate), { added: 1, duplicates: 0 });
         assert.equal(mode(paths.seen), 0o600);
         assert.equal(mode(paths.pipeline), 0o640);
+    }),
+});
+
+tests.push({
+    name: 'pipeline identity is the posting URL in pending, manually checked and processed report rows',
+    run: () => withScanFiles(async ({ sc }) => {
+        const assert = (await import('node:assert/strict')).default;
+        const pending = 'https://example.test/jobs/pending';
+        const manual = 'https://example.test/jobs/manual';
+        const processed = 'https://example.test/jobs/a%2Fb?q=a%7Cb#not-the-report';
+        const lines = [
+            '# Pipeline',
+            '## Pending',
+            '- [ ] ' + pending + ' | Empresa | Developer',
+            '- [X] ' + manual + ' | 東京 | Engineer',
+            '## Processed',
+            '- [x] [7](reports/007-equipo.md) | ' + processed + ' | Müller | Técnico | 4/5 | PDF ✅',
+            '- [ ] [7](reports/007-equipo.md) | https://example.test/jobs/unchecked-link | A | R',
+            '- [x] [8](reports/009-unmatched.md) | https://example.test/jobs/unmatched | A | R',
+            '- [x] [9](elsewhere/009-not-a-report.md) | https://example.test/jobs/wrong-path | A | R',
+            '- [x] [ten](reports/010-ten.md) | https://example.test/jobs/nonnumeric | A | R',
+            '- [x] [11](reports/011-missing-role.md) | https://example.test/jobs/missing-role | A',
+            '- [x] [12](reports/012-invalid-url.md) | http:// | A | R',
+            '- [x] [13](reports/013-ambiguous.md) | | https://example.test/jobs/shifted-url | R',
+            '- [x] [14](reports/014-empty-labels.md) | https://example.test/jobs/empty-labels |  |  | 1/5 | PDF ❌',
+            '',
+        ];
+        const existing = lines.join('\r\n');
+        assert.deepEqual(sc.parsePipelineRows(existing), [
+            { url: pending, company: 'Empresa', role: 'Developer' },
+            { url: manual, company: '東京', role: 'Engineer' },
+            { url: processed, company: 'Müller', role: 'Técnico' },
+            { url: 'https://example.test/jobs/empty-labels', company: '', role: '' },
+        ]);
+        const offer = { ...accepted, url: processed };
+        assert.deepEqual(sc.newOffersForPipeline([offer], existing, new Set()), { fresh: [], duplicates: 1 });
+        assert.equal(sc.insertPipelineLines(existing, [sc.pipelineLine(offer)]), existing);
+    }),
+});
+
+tests.push({
+    name: 'fresh offers use the existing English or Spanish pending heading and line endings',
+    run: () => withScanFiles(async ({ sc }) => {
+        const assert = (await import('node:assert/strict')).default;
+        for (const { heading, eol } of [{ heading: 'Pending', eol: '\r\n' }, { heading: 'Pendientes', eol: '\n' }]) {
+            const before = ['# Tracker', '## ' + heading, '', 'Unrelated café note', '## Processed', ''].join(eol);
+            assert.equal(sc.insertPipelineLines(before, [sc.pipelineLine(accepted)]),
+                ['# Tracker', '## ' + heading, sc.pipelineLine(accepted), '', 'Unrelated café note', '## Processed', ''].join(eol));
+        }
+    }),
+});
+
+tests.push({
+    name: 'recovery finishes history for an offer reconciled after the interrupted pipeline write',
+    run: () => withScanFiles(async ({ fs, sc, paths, dir }) => {
+        const assert = (await import('node:assert/strict')).default;
+        const { spawnSync } = await import('node:child_process');
+        const { devNull } = await import('node:os');
+        const { join } = await import('node:path');
+        const reportDir = join(dir, 'reports');
+        const state = join(dir, 'batch-state.tsv');
+        const item = { ...accepted, title: 'Ingénieur', company: 'São Paulo' };
+        const manual = '- [x] https://example.test/jobs/manual | Hand written | Keep exactly';
+        sc.writeFileAtomicSync(paths.pipeline, '# Pipeline\n\n## Pendientes\n' + manual + '\n\n## Procesadas\n');
+        fs.mkdirSync(reportDir);
+        fs.writeFileSync(join(reportDir, '007-role.md'), '# Report\n\n**PDF:** available\n');
+        fs.writeFileSync(state, 'id\turl\tstatus\tstarted_at\tcompleted_at\treport_num\tscore\terror\tretries\n' +
+            'row\t' + item.url + '\tcompleted\t\t\t007\t4\t\t0\n');
+
+        const io = {
+            write(file, content, options) {
+                if (file === paths.history) throw Error('interrupted after pipeline write');
+                sc.writeFileAtomicSync(file, content, options);
+            },
+            remove: fs.unlinkSync,
+        };
+        assert.throws(() => sc.commitScanBatch(paths, [item], pendingDate, io), /interrupted/);
+        assert.equal(fs.existsSync(paths.pending), true);
+        assert.equal(fs.existsSync(paths.history), false);
+        assert.equal(fs.existsSync(paths.seen), false);
+
+        // A hand-edited pending row can legitimately have blank labels; reconcile
+        // copies those cells as-is into its checked report row.
+        const partial = fs.readFileSync(paths.pipeline, 'utf8');
+        assert.ok(partial.includes(sc.pipelineLine(item)));
+        fs.writeFileSync(paths.pipeline, partial.replace(sc.pipelineLine(item), '- [ ] ' + item.url + ' |  | '));
+
+        const out = spawnSync(process.execPath, [
+            'dist/utils/pipeline.js', 'tracker', 'reconcile', '--state', state, '--pipeline', paths.pipeline,
+        ], {
+            encoding: 'utf8',
+            timeout: 10_000,
+            env: {
+                ...process.env, DOTENV_CONFIG_PATH: devNull,
+                CRAWL_JOB_TRACKER_DIR: dir, CRAWL_JOB_REPORTS_DIR: reportDir,
+            },
+        });
+        assert.equal(out.status, 0, out.error?.message || out.stderr || out.stdout);
+        const reconciled = fs.readFileSync(paths.pipeline);
+        const rendered = reconciled.toString('utf8');
+        const checked = '- [x] [7](reports/007-role.md) | ' + item.url + ' |  |  | 4/5 | PDF ✅';
+        assert.ok(rendered.includes(checked), rendered);
+        assert.ok(rendered.includes(manual), rendered);
+        assert.doesNotMatch(rendered, /^- \[ \]/m);
+
+        assert.equal(sc.recoverPendingScan(paths), 1);
+        assert.deepEqual(fs.readFileSync(paths.pipeline), reconciled);
+        const history = fs.readFileSync(paths.history, 'utf8');
+        assert.deepEqual(history.split('\n').slice(1, -1).map(line => line.split('\t')), [
+            [pendingDate, item.source, item.company, item.title, item.url, ''],
+        ]);
+        assert.deepEqual(sc.readScanSeen(paths.seen), [item.url]);
+        assert.equal(sc.recoverPendingScan(paths), 0);
+
+        fs.unlinkSync(paths.seen);
+        assert.deepEqual(sc.commitScanBatch(paths, [item], '2026-01-03'), { added: 0, duplicates: 1 });
+        assert.deepEqual(fs.readFileSync(paths.pipeline), reconciled);
+        assert.equal(fs.readFileSync(paths.history, 'utf8'), history);
+        assert.equal(fs.existsSync(paths.seen), false);
     }),
 });
 

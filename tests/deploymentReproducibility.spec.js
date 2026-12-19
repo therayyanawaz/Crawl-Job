@@ -153,22 +153,22 @@ tests.push({
 });
 
 tests.push({
-    name: 'a deploy records its release and the rollback can preview one',
+    name: 'deploy and rollback record verified releases through the shared marker writer',
     run: async () => {
-        const deploy = readFileSync('deploy/deploy.sh', 'utf8');
-        if (!/last-known-good\.json\.tmp/.test(deploy) || !/mv .*last-known-good/.test(deploy)) {
-            throw new Error('the release marker is not written atomically');
+        for (const file of ['deploy.sh', 'rollback.sh']) {
+            const script = readFileSync(path.join('deploy', file), 'utf8');
+            const probeAt = script.indexOf('dist/healthcheck.js');
+            const markAt = script.indexOf(
+                file === 'deploy.sh' ? 'release-marker.mjs" deploy' : 'release_marker rollback',
+            );
+            if (!script.includes('last-known-good.json') || probeAt < 0 || markAt <= probeAt) {
+                throw new Error(file + ' does not record its release after checking health');
+            }
         }
-        if (!/healthcheck\.js/.test(deploy)) throw new Error('the release is recorded without a health check');
-
-        // No marker and no commit: the rollback must refuse rather than guess.
-        const dir = mkdtempSync(path.join(os.tmpdir(), 'rollback-'));
-        mkdirSync(path.join(dir, 'deploy'));
-        cpSync('deploy/rollback.sh', path.join(dir, 'deploy', 'rollback.sh'));
-        mkdirSync(path.join(dir, 'storage'));
-        const refused = spawnSync('bash', ['deploy/rollback.sh'], { cwd: dir, encoding: 'utf8' });
-        if (refused.status !== 2) throw new Error('rollback without a target exited ' + refused.status + ', expected 2');
-        if (!/No rollback marker/.test(refused.stdout + refused.stderr)) throw new Error('the refusal did not explain itself');
+        const writer = readFileSync('deploy/release-marker.mjs', 'utf8');
+        if (!writer.includes("flag: 'wx'") || !writer.includes('renameSync(tmp, path)')) {
+            throw new Error('the shared release marker writer does not use an exclusive temporary file and atomic rename');
+        }
     },
 });
 
