@@ -4,11 +4,12 @@ import '../config/env.js'; // validate configuration before any command logic
  *
  * Applies the versioned migrations in src/db/migrations.ts and records each
  * one in `schema_migrations`. Re-running is a no-op; `--check` reports pending
- * work without touching data (exit 3 = pending, exit 2 = drift).
+ * work without changing the schema or data (exit 3 = pending, exit 2 = drift).
  *
  * Run:  npm run db:migrate [-- --check]
  */
 
+import type { PoolClient } from 'pg';
 import { pool, closeDb, pingDb } from '../utils/db.js';
 import { isDirectExecution } from '../utils/entrypoint.js';
 import { MIGRATIONS, planMigrations, migrationChecksum } from './migrations.js';
@@ -21,19 +22,44 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 );
 `;
 
-async function readApplied(): Promise<Map<string, string>> {
-    const result = await pool.query<{ id: string; checksum: string }>('SELECT id, checksum FROM schema_migrations');
+async function readApplied(db: Pick<PoolClient, 'query'>): Promise<Map<string, string>> {
+    const result = await db.query<{ id: string; checksum: string }>('SELECT id, checksum FROM schema_migrations');
     return new Map(result.rows.map((row) => [row.id, row.checksum]));
 }
 
-export async function migrate(checkOnly = false): Promise<number> {
-    if (!(await pingDb())) {
-        console.error('[migrate] Cannot reach PostgreSQL. Check PG* variables or DATABASE_URL.');
-        return 1;
+async function inspectApplied(): Promise<Map<string, string>> {
+    const client = await pool.connect();
+    try {
+        // Resolve and read the unqualified ledger on the same session/search_path.
+        const { rows: [ledger] } = await client.query<{ present: boolean }>(
+            "SELECT to_regclass('schema_migrations') IS NOT NULL AS present",
+        );
+        if (typeof ledger?.present !== 'boolean') throw new Error('Unexpected migration ledger probe result');
+        if (!ledger.present) return new Map();
+        return await readApplied(client);
+    } finally {
+        client.release();
     }
+}
 
-    await pool.query(CREATE_MIGRATIONS_TABLE);
-    const applied = await readApplied();
+export async function migrate(checkOnly = false): Promise<number> {
+    let applied: Map<string, string>;
+    if (checkOnly) {
+        try {
+            applied = await inspectApplied();
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : 'unknown database error';
+            console.error('[migrate] Cannot inspect migration ledger: ' + reason);
+            return 1;
+        }
+    } else {
+        if (!(await pingDb())) {
+            console.error('[migrate] Cannot reach PostgreSQL. Check PG* variables or DATABASE_URL.');
+            return 1;
+        }
+        await pool.query(CREATE_MIGRATIONS_TABLE);
+        applied = await readApplied(pool);
+    }
     const plan = planMigrations(applied.keys());
 
     if (plan.unknown.length > 0) {
