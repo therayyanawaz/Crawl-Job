@@ -273,6 +273,25 @@ not that `systemctl restart` returned zero.
 - verify DB credentials and network policy
 - inspect logs for `saveJobToDb` errors
 
+### Replay failed database writes
+
+After a build, run `npm run replay-failures` against the crawler's PostgreSQL database
+and the same `PERSIST_DEAD_LETTER` path. A replay takes the crawler's advisory lock
+on a dedicated connection: a running crawl or another replay is refused, not interrupted.
+Use a direct or session-affine PostgreSQL connection, not a transaction-pooling endpoint.
+The command loads `.env` (or `DOTENV_CONFIG_PATH`); exported environment variables win
+by default.
+Empty queues and queues containing only unreadable records need no database connection.
+`remaining` counts valid records still queued, including new arrivals; malformed lines
+stay in the file for inspection. An interrupted run can try a previously stored record
+again; a matching database row counts as recovered.
+
+Stop older **replay commands** before upgrading. Unlocked external writers and processes
+using a different database cannot coordinate on this lock. A session disconnect noticed
+before file replacement aborts the replay; PostgreSQL and the local file are not a single
+transaction. Do not depend on this local JSONL queue for power-loss durability or share
+it between writers that do not use the same lock.
+
 ### High memory pressure
 
 - lower concurrency
