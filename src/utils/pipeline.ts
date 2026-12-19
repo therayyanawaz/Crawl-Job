@@ -7,7 +7,7 @@ import '../config/env.js'; // validate configuration before any command logic
  *
  * Usage:
  *   npm run verify:pipeline      # Validate DB schema + job data integrity
- *   npm run verify:providers     # Validate provider health (ATS slug probing)
+ *   npm run verify:providers     # Load adapters and exercise sample URL detection (no live feed checks)
  *   npm run verify:providers -- --strict  # Exit non-zero on any failure
  */
 
@@ -22,7 +22,6 @@ import { isDirectExecution } from './entrypoint.js';
 import { verifyPortalSlugs, printVerificationResults, runAddCommand } from './portalVerifier.js';
 import { validatePortalsFile, printValidationResult, runSelfTest } from './portalValidator.js';
 import { syncTracker, queryTracker, historyTracker, exportTracker } from './applicationTracker.js';
-import { mergeTrackerAdditions } from './trackerMerge.js';
 import { dedupTracker } from './trackerDedup.js';
 import { cadenceTracker } from './followupCadence.js';
 import { reconcileTracker } from './reconcilePipeline.js';
@@ -359,10 +358,21 @@ interface AtsProbeResult {
     jobCount: number;
 }
 
+interface ProviderFixtureReport extends VerifyReport {
+    evidence: {
+        mode: 'adapter-fixture';
+        liveChecked: false;
+        sampleDetectionChecks: number;
+    };
+}
+
 const ATS_PROVIDERS = ['greenhouse', 'ashby', 'lever', 'smartrecruiters', 'workday', 'workable', 'recruitee'];
 
-export async function verifyProviders(strict: boolean = false): Promise<VerifyReport> {
+export async function verifyProviders(strict: boolean = false): Promise<ProviderFixtureReport> {
     const checks: VerifyCheck[] = [];
+    const evidence: ProviderFixtureReport['evidence'] = {
+        mode: 'adapter-fixture', liveChecked: false, sampleDetectionChecks: 0,
+    };
 
     // 1. Load all providers
     let providers;
@@ -377,6 +387,7 @@ export async function verifyProviders(strict: boolean = false): Promise<VerifyRe
         return {
             timestamp: new Date().toISOString(),
             checks: [{ name: 'Provider loading', status: 'fail', message: err.message }],
+            evidence,
             errors: 1,
             warnings: 0,
             passes: 0,
@@ -409,6 +420,7 @@ export async function verifyProviders(strict: boolean = false): Promise<VerifyRe
             }
 
             for (const entry of testEntries) {
+                evidence.sampleDetectionChecks++;
                 try {
                     const detected = provider.detect(entry);
                     if (detected) {
@@ -441,6 +453,7 @@ export async function verifyProviders(strict: boolean = false): Promise<VerifyRe
         errors: checks.filter(c => c.status === 'fail').length,
         warnings: checks.filter(c => c.status === 'warn').length,
         passes: checks.filter(c => c.status === 'pass').length,
+        evidence,
     };
 }
 
@@ -485,7 +498,7 @@ async function main(): Promise<void> {
             if (jsonOutput) {
                 console.log(JSON.stringify(report, null, 2));
             } else {
-                printVerifyReport(report, 'Provider Health');
+                printVerifyReport(report, 'Provider Adapter Fixtures (no live checks)');
             }
             process.exit(report.errors > 0 ? 1 : 0);
             break;
@@ -554,9 +567,12 @@ async function main(): Promise<void> {
                 case 'export':
                     await exportTracker(subArgs);
                     break;
-                case 'merge':
+                case 'merge': {
+                    // The merge module initializes its directories on import.
+                    const { mergeTrackerAdditions } = await import('./trackerMerge.js');
                     await mergeTrackerAdditions(subArgs);
                     break;
+                }
                 case 'dedup':
                     await dedupTracker(subArgs);
                     break;
@@ -608,6 +624,7 @@ Subcommands:
   cover-letter <payload.json> [--out <path>]              Generate cover letter PDF from JSON payload
   analyze [--summary] [--min-threshold N]                 Analyze application patterns and generate insights
   scan-ats [--since N] [--ats X,Y,Z] [--limit N] [--dry-run] [--verbose]  Reverse ATS discovery scanner
+  scan-ats --recover-only  Finish an interrupted scan save without discovery
   reserve-num [--release N | --gc]                    Atomically reserve report numbers
   check-liveness <url> [url2...] [--no-fallback] [--throttle=ms]  Check URL liveness via Playwright
 
@@ -714,7 +731,7 @@ Options:
 
 Examples:
   npm run verify:pipeline       # Quick pipeline health check
-  npm run verify:providers      # Check all providers
+  npm run verify:providers      # Adapter loading and sample URL detection; no live checks
   npm run verify:tests          # Run the spec test suite
   npm run verify:all            # Run everything
             `);

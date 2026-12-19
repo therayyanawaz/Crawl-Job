@@ -418,12 +418,14 @@ export async function scanAts(args: string[] = []): Promise<void> {
 
   USAGE
     tracker scan-ats [options]
+    tracker scan-ats --recover-only
 
   OPTIONS
     --since N            Look for postings from the last N days (default: 3)
     --ats X,Y,Z          Subset of ATS sources (default: all)
     --limit N            Max companies per ATS (default: unlimited)
     --dry-run            Preview without saving tracker results
+    --recover-only       Finish an interrupted save without discovering jobs
     --verbose            Log per-board fetch failures
     --help               Show this help
 
@@ -435,6 +437,17 @@ export async function scanAts(args: string[] = []): Promise<void> {
     tracker scan-ats --dry-run                 # Preview only
     tracker scan-ats --verbose                 # Show fetch errors
 `);
+        return;
+    }
+
+    if (args.some(arg => arg === '--recover-only' || arg.startsWith('--recover-only='))) {
+        if (args.length !== 1 || args[0] !== '--recover-only') {
+            throw new Error('--recover-only must be used by itself; it saves the pending batch without running discovery');
+        }
+        const recovered = recoverPendingScan(SCAN_PATHS);
+        console.log(recovered === 0
+            ? 'No pending ATS scan to recover.'
+            : 'Recovered ' + recovered + ' posting' + (recovered === 1 ? '' : 's') + ' from a pending ATS scan.');
         return;
     }
 

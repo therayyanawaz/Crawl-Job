@@ -34,6 +34,7 @@
  *   await uploadAllPendingArchives();
  */
 
+import { randomUUID } from 'node:crypto';
 import { storageRoot } from './statePaths.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -41,14 +42,18 @@ import * as https from 'https';
 import * as http from 'http';
 import { log } from 'crawlee';
 import { buildPlan, executePlan } from './operationPlan.js';
-import type { ArchiveManifest } from './archive.js';
+import { manifestPathFor } from './archiveIntegrity.js';
+import {
+    archiveBackupDestination, archiveObjectKey, assertFileUnchanged, classifyBackupReceipt, DEFAULT_S3_REGION,
+    readArchiveSeal, readStoredManifest, regularFileStat, UPLOAD_RECEIPT_VERSION,
+} from './archiveBackupReceipt.js';
 import 'dotenv/config';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
 const ENABLED = process.env.CLOUD_UPLOAD_ENABLED === 'true';
 const S3_BUCKET = process.env.S3_BUCKET ?? '';
-const S3_REGION = process.env.S3_REGION ?? 'ap-south-1'; // Mumbai — closest to India
+const S3_REGION = process.env.S3_REGION ?? DEFAULT_S3_REGION;
 const ACCESS_KEY = process.env.S3_ACCESS_KEY ?? '';
 const SECRET_KEY = process.env.S3_SECRET_KEY ?? '';
 const ENDPOINT = process.env.S3_ENDPOINT ?? ''; // blank = AWS S3
@@ -192,8 +197,8 @@ async function headObject(
  * The object key mirrors the archive's local path structure:
  *   archives/2026/02/2026-02-14_jobs_001-010.tar.gz
  *
- * On success, writes `uploadedAt` into the companion manifest — this is
- * what cleanup.ts checks before allowing local deletion.
+ * A successful PUT and verified HEAD are recorded only after the upload
+ * matches the local seal stored in the manifest.
  */
 export async function uploadArchive(archivePath: string): Promise<boolean> {
     if (!ENABLED) {
@@ -206,19 +211,34 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
         return false;
     }
 
-    if (!fs.existsSync(archivePath)) {
-        log.error(`[CloudUpload] Archive not found: ${archivePath}`);
-        return false;
-    }
-
-    const fileBuffer = fs.readFileSync(archivePath);
-    const objectKey = path.relative(STORAGE_DIR, archivePath).split(path.sep).join('/');
     const relPath = path.relative(process.cwd(), archivePath);
-    const sha256 = sha256Hex(fileBuffer);
-
-    log.info(`[CloudUpload] Uploading ${relPath} → s3://${S3_BUCKET}/${objectKey} (${(fileBuffer.length / 1_048_576).toFixed(2)} MB)…`);
-
     try {
+        const objectKey = archiveObjectKey(STORAGE_DIR, archivePath);
+        const destination = archiveBackupDestination(S3_BUCKET, objectKey, S3_REGION, ENDPOINT);
+        const archiveStat = regularFileStat(archivePath, 'local archive');
+        const manifestPath = manifestPathFor(archivePath);
+        const manifest = readStoredManifest(manifestPath);
+        const seal = readArchiveSeal(manifest, archiveStat.size);
+        const receipt = classifyBackupReceipt(manifest, seal, destination);
+        if (receipt.status === 'invalid') {
+            throw new Error(receipt.reason + '; not replacing the previously recorded backup');
+        }
+        const fd = fs.openSync(archivePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+        let fileBuffer: Buffer;
+        try { fileBuffer = fs.readFileSync(fd); }
+        finally { fs.closeSync(fd); }
+        const sha256 = sha256Hex(fileBuffer);
+        if (fileBuffer.length !== seal.bytes || sha256 !== seal.sha256) {
+            throw new Error('local archive checksum or size differs from the manifest');
+        }
+        assertFileUnchanged(archivePath, archiveStat, 'local archive');
+        assertFileUnchanged(manifestPath, manifest.stat, 'archive manifest');
+        if (receipt.status === 'verified') {
+            log.info(`[CloudUpload] Keeping the existing verified receipt for ${relPath}.`);
+            return true;
+        }
+
+        log.info(`[CloudUpload] Uploading ${relPath} → s3://${S3_BUCKET}/${objectKey} (${(fileBuffer.length / 1_048_576).toFixed(2)} MB)…`);
         const request = buildPutRequest({
             bucket: S3_BUCKET,
             objectKey,
@@ -230,6 +250,7 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
             sha256,
         });
 
+        if (request.url.href !== destination.url.href) throw new Error('cloud PUT destination did not match its receipt identity');
         const statusCode = await requestWith(request.url, 'PUT', request.headers, fileBuffer);
         log.info(`[CloudUpload] PUT ${relPath} → HTTP ${statusCode}. Verifying the stored object…`);
 
@@ -243,7 +264,15 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
             accessKey: ACCESS_KEY,
             secretKey: SECRET_KEY,
         });
+        if (head.url.href !== destination.url.href) throw new Error('cloud HEAD destination did not match its receipt identity');
         const observed = await headObject(head.url, head.headers);
+        // Never stamp proof when the object store did not confirm the actual size.
+        if (observed.contentLength !== fileBuffer.length) {
+            throw new Error('cloud HEAD did not confirm the local archive size');
+        }
+        if (observed.etag?.includes('-') && observed.metadataSha256 !== sha256) {
+            throw new Error('cloud HEAD did not confirm the archive checksum for its multipart ETag');
+        }
         const identity = compareBackupIdentity(
             { objectKey, localBytes: fileBuffer.length, localMd5: md5Hex(fileBuffer) },
             observed,
@@ -259,26 +288,30 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
 
         log.info(`[CloudUpload] ✓ Verified ${relPath} at s3://${S3_BUCKET}/${objectKey} (ETag ${observed.etag ?? 'n/a'}).`);
 
-        // Stamp the manifest so cleanup.ts knows this archive is backed up.
-        // W37 sealed the manifest read-only, so it is unsealed for the stamp and
-        // sealed again immediately.
-        const manifestPath = archivePath.replace(/\.tar\.gz$/, '.manifest.json');
-        if (fs.existsSync(manifestPath)) {
-            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as ArchiveManifest & {
-                uploadedAt?: string;
-                s3Key?: string;
-                uploadedSha256?: string;
-                uploadedBytes?: number;
-            };
-            manifest.uploadedAt = new Date().toISOString();
-            manifest.s3Key = `s3://${S3_BUCKET}/${objectKey}`;
-            manifest.uploadedSha256 = sha256;
-            manifest.uploadedBytes = fileBuffer.length;
-            try { fs.chmodSync(manifestPath, 0o644); } catch { /* Windows */ }
-            const tmp = `${manifestPath}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf-8');
+        // Never stamp a receipt on a manifest or archive replaced during the upload.
+        assertFileUnchanged(archivePath, archiveStat, 'local archive');
+        assertFileUnchanged(manifestPath, manifest.stat, 'archive manifest');
+        const receiptManifest = {
+            ...manifest.fields,
+            uploadReceiptVersion: UPLOAD_RECEIPT_VERSION,
+            uploadedAt: new Date().toISOString(),
+            s3Key: destination.s3Key,
+            uploadedDestinationSha256: destination.sha256,
+            uploadedSha256: sha256,
+            uploadedBytes: fileBuffer.length,
+        };
+        const tmp = `${manifestPath}.${randomUUID()}.tmp`;
+        let staged = false;
+        try {
+            const fd = fs.openSync(tmp, 'wx', 0o444);
+            staged = true;
+            try { fs.writeFileSync(fd, JSON.stringify(receiptManifest, null, 2), 'utf8'); }
+            finally { fs.closeSync(fd); }
+            assertFileUnchanged(manifestPath, manifest.stat, 'archive manifest');
             fs.renameSync(tmp, manifestPath);
-            try { fs.chmodSync(manifestPath, 0o444); } catch { /* Windows */ }
+            staged = false;
+        } finally {
+            if (staged) fs.rmSync(tmp, { force: true });
         }
 
         return true;
@@ -289,8 +322,8 @@ export async function uploadArchive(archivePath: string): Promise<boolean> {
 }
 
 /**
- * Finds all local archives that have NOT yet been uploaded (no uploadedAt in manifest)
- * and uploads them sequentially.
+ * Finds archives without a matching local receipt and processes them sequentially.
+ * A partial or stale receipt is reported, never used to overwrite an old backup.
  *
  * Sequential (not parallel) to avoid saturating the server NIC.
  */
@@ -313,12 +346,13 @@ export async function uploadAllPendingArchives(): Promise<{ uploaded: number; fa
 
     const allArchives = findArchiveFiles(ARCHIVES_ROOT);
     const pending = allArchives.filter((fp) => {
-        const mp = fp.replace('.tar.gz', '.manifest.json');
-        if (!fs.existsSync(mp)) return true; // no manifest → treat as pending
         try {
-            const m: any = JSON.parse(fs.readFileSync(mp, 'utf-8'));
-            return !m.uploadedAt; // uploadedAt missing → not yet uploaded
+            const manifest = readStoredManifest(manifestPathFor(fp));
+            const seal = readArchiveSeal(manifest, regularFileStat(fp, 'local archive').size);
+            const destination = archiveBackupDestination(S3_BUCKET, archiveObjectKey(STORAGE_DIR, fp), S3_REGION, ENDPOINT);
+            return classifyBackupReceipt(manifest, seal, destination).status !== 'verified';
         } catch {
+            // The upload step will explain the local verification failure without a PUT.
             return true;
         }
     });
