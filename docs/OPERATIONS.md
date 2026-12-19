@@ -101,6 +101,23 @@ npm run export
 
 Output: `jobs_export.csv`.
 
+### Recovering an interrupted ATS scan
+
+Allow only one writer to the scan's tracker files at a time, including manual
+edits, `tracker reconcile` or another scan. If a scan stops during saving, run
+it again without `--dry-run`. It finishes the pending scan using the saved
+batch and original date before checking new
+boards. A preview does not finish a pending batch or write tracker results;
+the existing company-list cache policy still applies. Recover before editing:
+removing a row that is still pending does not cancel it, and recovery may
+restore that row.
+If `data/cache/ats-scan.pending.json` is unreadable or incompatible, the command
+stops and leaves it in place. An unreadable or invalid `data/cache/seen-urls.json`
+also stops the save. Back up both files and review the tracker and history before
+repairing the journal or rebuilding the seen cache; neither is silently reset.
+This recovers interrupted saves after the pending file is created; it is not
+a backup or a guarantee against storage failure.
+
 ## 5. Test Execution
 
 ```bash
