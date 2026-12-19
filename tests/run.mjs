@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { dirname, join } from 'node:path';
@@ -13,6 +13,15 @@ process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
 process.env.CRAWLEE_STORAGE_DIR = join(scratch, 'storage');
 mkdirSync(process.env.CRAWLEE_STORAGE_DIR);
 process.env.CRAWL_JOB_TRACKER_DIR = scratch;
+
+// Seed only the checked-in asset needed by the cover-letter fixture. Minimal
+// runner fixtures need not ship it, and no template comes from the caller.
+const coverLetterTemplate = new URL('../templates/cover-letter-template.html', import.meta.url);
+if (existsSync(coverLetterTemplate)) {
+    const templates = join(scratch, 'templates');
+    mkdirSync(templates);
+    copyFileSync(coverLetterTemplate, join(templates, 'cover-letter-template.html'));
+}
 for (const key of [
     'CRAWL_JOB_BATCH_DIR', 'CRAWL_JOB_STATE_FILE', 'CRAWL_JOB_REPORTS_DIR', 'CRAWL_JOB_PIPELINE_FILE',
     'CRAWL_JOB_LOG_FILE', 'CRAWL_JOB_JSON_LOG_FILE', 'PERSIST_DEAD_LETTER',
