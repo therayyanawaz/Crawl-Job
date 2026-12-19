@@ -14,15 +14,28 @@ import type { Provider, ProviderEntry, Job, ProviderContext } from './_types.js'
 
 const RECRUITEE_RE = /^https:\/\/([a-z0-9][a-z0-9-]*)\.recruitee\.com/i;
 
+function parsePostingUrl(value: unknown): string | undefined {
+    if (typeof value !== 'string' || !/^https:\/\//i.test(value.trim())) return undefined;
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.hostname.endsWith('.recruitee.com') ? url.href : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 function parseRecruiteeResponse(data: any, company: string): Job[] {
-    const rawOffers: any[] = data.offers ?? [];
-    if (!Array.isArray(rawOffers)) return [];
+    if (!Array.isArray(data?.offers)) {
+        throw new Error('Recruitee response did not contain an offers array');
+    }
 
     const jobs: Job[] = [];
 
-    for (const offer of rawOffers) {
-        const title: string | undefined = offer.title;
-        if (!title) continue;
+    for (const offer of data.offers) {
+        const title = offer?.title;
+        if (typeof title !== 'string' || !title.trim()) continue;
+        const url = parsePostingUrl(offer.careers_url) ?? parsePostingUrl(offer.url);
+        if (!url) continue;
 
         // Location
         let location = offer.location ?? '';
@@ -36,20 +49,6 @@ function parseRecruiteeResponse(data: any, company: string): Job[] {
             location = location ? `${location} (Remote)` : 'Remote';
         }
 
-        // URL
-        let url = '';
-        const rawUrl = offer.careers_url ?? offer.url ?? '';
-        if (rawUrl) {
-            try {
-                const parsed = new URL(rawUrl);
-                if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.recruitee.com')) {
-                    url = rawUrl;
-                }
-            } catch {
-                // invalid URL — skip
-            }
-        }
-
         const descriptionParts: string[] = [];
         if (typeof offer.description === 'string' && offer.description.trim()) {
             descriptionParts.push(offer.description);
@@ -58,9 +57,14 @@ function parseRecruiteeResponse(data: any, company: string): Job[] {
             descriptionParts.push(`<h2>Requirements</h2>${offer.requirements}`);
         }
 
+        const publication = offer.published_at;
+        const postedAt = typeof publication === 'string' || typeof publication === 'number'
+            ? new Date(publication).getTime()
+            : NaN;
+
         jobs.push({
             title,
-            url: url || '',
+            url,
             applyUrl:
                 typeof offer.careers_apply_url === 'string' && offer.careers_apply_url.startsWith('http')
                     ? offer.careers_apply_url
@@ -72,13 +76,14 @@ function parseRecruiteeResponse(data: any, company: string): Job[] {
             description: descriptionParts.join('\n'),
             descriptionFormat: 'html',
             remoteMode: offer.remote === true ? 'remote' : 'unknown',
-            postedAt: offer.published_at
-                ? new Date(offer.published_at).getTime()
-                : undefined,
+            postedAt: Number.isFinite(postedAt) ? postedAt : undefined,
             source: 'recruitee',
         });
     }
 
+    if (data.offers.length > 0 && jobs.length === 0) {
+        throw new Error('Recruitee response contained offers but none had a usable title and posting URL');
+    }
     return jobs;
 }
 

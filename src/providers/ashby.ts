@@ -136,84 +136,120 @@ const provider: Provider = {
     },
 };
 
+function postingId(value: unknown): string | undefined {
+    if (typeof value === 'string') return value.trim() || undefined;
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    return undefined;
+}
+
+function parseHttpUrl(value: unknown): string | undefined {
+    if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) return undefined;
+    try {
+        return new URL(value).href;
+    } catch {
+        return undefined;
+    }
+}
+
+function fallbackPostingUrl(slug: string | undefined, id: string | undefined): string | undefined {
+    if (!slug || !id || id === '.' || id === '..') return undefined;
+    try {
+        return `https://jobs.ashbyhq.com/${slug}/${encodeURIComponent(id)}`;
+    } catch {
+        // A malformed id cannot identify a posting.
+        return undefined;
+    }
+}
+
+function parseOptionalTimestamp(value: unknown): number | undefined {
+    if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+    const timestamp = new Date(value).getTime();
+    return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+function parseAshbyResponse(data: any, company: string, slug: string | undefined): Job[] {
+    if (!Array.isArray(data?.jobs)) {
+        throw new Error('Ashby response did not contain a jobs array');
+    }
+
+    const jobs: Job[] = [];
+    let sawUnusablePosting = false;
+
+    for (const j of data.jobs) {
+        // An explicitly unlisted posting is not a malformed public posting.
+        if (j?.isListed === false) continue;
+
+        const title = j?.title;
+        const id = postingId(j?.id);
+        const url = parseHttpUrl(j?.jobUrl) ?? fallbackPostingUrl(slug, id);
+        if (typeof title !== 'string' || !title.trim() || !url) {
+            sawUnusablePosting = true;
+            continue;
+        }
+
+        const descriptionHtml =
+            typeof j.descriptionHtml === 'string' && j.descriptionHtml.trim()
+                ? j.descriptionHtml
+                : undefined;
+        const descriptionPlain =
+            typeof j.descriptionPlain === 'string' && j.descriptionPlain.trim()
+                ? j.descriptionPlain
+                : undefined;
+
+        const compensation = parseCompensation(j.compensation);
+        const locations = formatLocations(j);
+
+        jobs.push({
+            title,
+            url,
+            applyUrl:
+                typeof j.applyUrl === 'string' && j.applyUrl.startsWith('http') ? j.applyUrl : undefined,
+            sourceJobId: id,
+            company: company || 'Unknown Company',
+            location: locations.join('; '),
+            locations,
+            description: descriptionHtml ?? descriptionPlain ?? '',
+            descriptionFormat: descriptionHtml ? 'html' : 'text',
+            salary: formatSalary(compensation),
+            compensation,
+            postedAt: parseOptionalTimestamp(j.publishedAt),
+            updatedAt: parseOptionalTimestamp(j.updatedAt),
+            remoteMode: j.isRemote === true ? 'remote' : 'unknown',
+            source: 'ashby',
+        });
+    }
+
+    if (jobs.length === 0 && sawUnusablePosting) {
+        throw new Error('Ashby response contained public or unknown postings but none had a usable title and posting URL');
+    }
+    return jobs;
+}
+
 async function fetchAshbyJobs(
     apiUrl: string,
     company: string,
     ctx: ProviderContext
 ): Promise<Job[]> {
-    let lastError: Error | null = null;
-    const slug = boardSlugFromApi(apiUrl);
+    let data: any;
+    for (let attempt = 0; ; attempt++) {
+        if (attempt > 0) {
+            const backoff = Math.pow(2, attempt) * 1000 + Math.random() * 2000;
+            await new Promise(r => setTimeout(r, backoff));
+        }
 
-    for (let attempt = 0; attempt <= ASHBY_RETRIES; attempt++) {
         try {
-            if (attempt > 0) {
-                const backoff = Math.pow(2, attempt) * 1000 + Math.random() * 2000;
-                await new Promise(r => setTimeout(r, backoff));
-            }
-
-            const data = await ctx.fetchJson(apiUrl, {
-                timeoutMs: ASHBY_TIMEOUT_MS,
-            });
-
-            const rawJobs = data.jobs ?? [];
-            if (!Array.isArray(rawJobs)) return [];
-
-            const jobs: Job[] = [];
-
-            for (const j of rawJobs) {
-                if (!j?.title) continue;
-                // isListed === false: the posting exists but is not public.
-                if (j.isListed === false) continue;
-
-                const jobUrl: string | undefined =
-                    typeof j.jobUrl === 'string' && j.jobUrl.startsWith('http') ? j.jobUrl : undefined;
-                const id = j.id != null ? String(j.id) : undefined;
-                const url = jobUrl ?? (slug && id ? `https://jobs.ashbyhq.com/${slug}/${id}` : undefined);
-                if (!url) continue;
-
-                const descriptionHtml =
-                    typeof j.descriptionHtml === 'string' && j.descriptionHtml.trim()
-                        ? j.descriptionHtml
-                        : undefined;
-                const descriptionPlain =
-                    typeof j.descriptionPlain === 'string' && j.descriptionPlain.trim()
-                        ? j.descriptionPlain
-                        : undefined;
-
-                const compensation = parseCompensation(j.compensation);
-                const locations = formatLocations(j);
-
-                jobs.push({
-                    title: j.title,
-                    url,
-                    applyUrl:
-                        typeof j.applyUrl === 'string' && j.applyUrl.startsWith('http') ? j.applyUrl : undefined,
-                    sourceJobId: id,
-                    company: company || 'Unknown Company',
-                    location: locations.join('; '),
-                    locations,
-                    description: descriptionHtml ?? descriptionPlain ?? '',
-                    descriptionFormat: descriptionHtml ? 'html' : 'text',
-                    salary: formatSalary(compensation),
-                    compensation,
-                    postedAt: j.publishedAt ? new Date(j.publishedAt).getTime() : undefined,
-                    updatedAt: j.updatedAt ? new Date(j.updatedAt).getTime() : undefined,
-                    remoteMode: j.isRemote === true ? 'remote' : 'unknown',
-                    source: 'ashby',
-                });
-            }
-
-            return jobs;
+            data = await ctx.fetchJson(apiUrl, { timeoutMs: ASHBY_TIMEOUT_MS });
+            break;
         } catch (err: any) {
-            lastError = err;
-            // Retry on timeouts and 5xx
-            if (!err.message?.includes('timeout') && !err.message?.includes('500')) {
+            // Retry transport timeouts and 5xx as before, not response shape errors.
+            if (attempt >= ASHBY_RETRIES
+                || (!err.message?.includes('timeout') && !err.message?.includes('500'))) {
                 throw err;
             }
         }
     }
 
-    throw lastError ?? new Error('Ashby fetch failed after retries');
+    return parseAshbyResponse(data, company, boardSlugFromApi(apiUrl));
 }
 
 export default provider;
